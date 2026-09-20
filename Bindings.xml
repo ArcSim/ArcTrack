@@ -1,0 +1,5 @@
+<Bindings>
+    <Binding name="ARCTRACK_SWITCH" category="ADDONS" header="ARCTRACK">
+        ArcTrack_Switch()
+    </Binding>
+</Bindings>

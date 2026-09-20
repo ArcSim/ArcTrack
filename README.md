@@ -1,0 +1,48 @@
+# Arc Track
+
+**Hunter tracking alert for WoW Forever.** When your tracking does not match what
+you are fighting, Arc Track tells you, and one key switches it.
+
+Improved Tracking gives +1% damage per rank (up to 5%) against the creature type
+you are tracking. Arc Track keeps that bonus pointed at the thing in front of you.
+
+- Alerts only when you need to switch; silent when your tracking is right.
+- One key, macro, or `/arctrack switch` to change tracking.
+- Only alerts for tracking you have actually learned, and (by default) only once
+  you have a point in Improved Tracking.
+- Alert or "target vs tracking" style, your colors, pulse, size, and drag-to-place.
+
+## Install
+
+Drop the `ArcTrack` folder into `World of Warcraft\_classic_beta_\Interface\AddOns`.
+Available on [CurseForge](https://www.curseforge.com/wow/addons/arc-track).
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `/arctrack` or `/atr` | Open the options |
+| `/arctrack switch` | Switch tracking to your target |
+
+Minimap button: left-click for options, right-click to toggle the alert.
+
+## Notes
+
+- **Inside instances** the game hides creature types from addons, so Arc Track
+  shows the type but cannot pick for you there.
+- **Switching is a real spell cast** on Forever, so the alert reads "Switching..."
+  until it lands.
+- **WoW Forever does not always load addon settings** after a restart. That is a
+  Blizzard client bug affecting all addons, not this one. Arc Track's defaults are
+  the recommended setup.
+
+## Releases
+
+Tagging a version (for example `1.4.0`) runs the BigWigs packager, which builds
+the zip per `.pkgmeta` and uploads it to CurseForge and Wago. The packager is
+pinned to **v2.6.1**, the first line that maps toc interface 16xxx to the WoW
+Forever flavor.
+
+## Help
+
+Questions or ideas? [Arc UI Discord](https://discord.gg/yMZmnFjUTd)

@@ -1,0 +1,13 @@
+## Interface: 16001
+## Title: |cff3fc9f2Arc|r Track
+## Notes: Hunter tracking alert: tells you when your tracking does not match your target, and one key switches it. /arctrack
+## Author: Arc
+## Version: 1.3.0
+## AllowLoadGameType: camelot
+## IconTexture: Interface\AddOns\ArcTrack\Media\ArcTrack_Icon
+## SavedVariables: ArcTrackDB
+## X-Curse-Project-ID: 1702134
+
+ATR.lua
+ATR_Theme.lua
+ATR_UI.lua
