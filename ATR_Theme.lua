@@ -1,107 +1,56 @@
---[[===========================================================================
-  ARC UI THEME -- canonical primitives for a hand-built (no-Ace) options panel.
-
-  THIS FILE IS THE SOURCE OF TRUTH. Copy it into a new Arc addon, rename AT if
-  you like, and build the panel from it. Do NOT re-derive the look from an
-  existing addon's file: those drift. Fix bugs and add features HERE first, then
-  carry them into the addons.
-
-  Everything hangs off ONE table (AT). That is deliberate: a big single-file
-  addon sits at Lua's 200-file-level-local ceiling, and thirty loose locals for
-  the theme is enough to tip it into a hard load failure that luac -p reports as
-  "too many local variables".
-
-  A MENU, NOT A FRAMEWORK. Take only what the addon needs; nothing here is a stub.
-  Minimum viable panel: CreateWindow -> NewPage -> Section -> Row* -> LayoutPage.
-
-  FOUNDATION (always)
-    AT.COL                     the palette. Never hardcode a hex.
-    AT.Skin(f, bg, border)     flat fill + 1px edge, every surface
-    AT.CloseDropdown()         wire to the window OnMouseDown/OnHide
-
-  CHROME (as the addon's shape needs)
-    AT.CreateWindow(name,opts) solid navy window, title bar, close, drag, resize grip
-    AT.AddTabs(p,names,pages)  chip tabs on a cyan line. Skip for a single-page addon.
-    AT.AddDiscordFooter(p,nm)  Discord button + copy popup. Reserve 34px at the bottom.
-
-  CONTROLS (raw widgets, when a row builder does not fit)
-    AT.MakeCheckbox(parent)    THE toggle. :SetOn(bool) :SetHover(bool)
-    AT.MakeSmallButton(p,l,w)  raised navy/steel button, cyan border on hover only
-    AT.MakeSwatch(p,w,h)       colour swatch, :SetColor{r,g,b}
-    AT.MakeDropdown(...)       windowed-scroll select; itemsFn re-read on every open
-    AT.MakeChevron(parent)     THE drawn arrow (dropdowns, tree carets). :SetDown(bool)
-
-  ROW ENGINE (this is what makes it look Arc)
-    AT.NewPage(parent)         a page with its own rows and sections
-    AT.Section(pg,text,opts)   titled bordered box. opts: visibleFn, side "L"/"R",
-                               ctrlX, collapsible=true (header bar), store (remembers)
-    AT.LayoutPage(pg)          flow, size boxes to VISIBLE rows, measure the control
-                               column. Call after anything that shows/hides a row.
-    AT.AddRow / AT.RowLabel    bare row + standard label, for custom controls
-    AT.Tooltip(region,t,body)  hover tooltip. Descriptions NEVER get their own row.
-
-  ROW BUILDERS (one line each, fully wired)
-    AT.RowToggle   label + checkbox, whole row clickable, flip sound
-    AT.RowInput    sunken field; `hint` shows what is in effect WITHOUT pre-filling
-    AT.RowDropdown label + select
-    AT.RowSlider   fill slider + [-] typed box [+]; grows with the box
-    AT.RowColor    label + swatch + ColorPickerFrame
-    AT.RowButton   left-aligned action button (an action, not a setting)
-    AT.RowDesc     dim paragraph. Prefer a `desc` tooltip; use this only when the
-                   text must always be visible.
-
-  TWO MECHANISMS TO UNDERSTAND FIRST
-    visibleFn   on any row/section: return false and it hides AND its box shrinks on
-                the next LayoutPage. This is how dependent options collapse away.
-    row._sync   set by the builders, called by LayoutPage every pass to re-read the DB
-                into the widget. Set it on custom rows too or they go stale.
-
-  House rules baked in: solid background, one cyan accent, boxed sections,
-  raised buttons vs sunken fields, square checkbox toggles, descriptions as
-  hover tooltips, no em-dashes or emoji in user-facing strings.
-=============================================================================]]
+-- Arc UI theme: window chrome, controls and a row layout engine for hand-built
+-- options panels. A panel is CreateWindow -> NewPage -> Section -> rows ->
+-- LayoutPage. Everything hangs off one table (AT) because a big single-file
+-- addon can sit near Lua's 200-local limit.
 
 local AT = {}
+
+-- Other addons carry copies of this file, generated from it by the
+-- arc-theme-sync tool, which compares this number to find stale copies.
+-- Bump it on every change and never edit a copy.
+AT.VERSION = 20
 
 AT.WHITE = "Interface\\Buttons\\WHITE8X8"
 AT.DISCORD = "https://discord.gg/yMZmnFjUTd"
 
 AT.COL = {
-    bg       = { 0.043, 0.059, 0.102 },  -- window body (SOLID, never translucent)
-    panel    = { 0.063, 0.094, 0.153 },  -- title bar, dropdown pullout, header bars
-    well     = { 0.039, 0.067, 0.125 },  -- SUNKEN input fields and dropdowns
+    bg       = { 0.043, 0.059, 0.102 },  -- window body, always opaque
+    panel    = { 0.063, 0.094, 0.153 },  -- title bar, pullouts, header bars
+    well     = { 0.039, 0.067, 0.125 },  -- sunken input fields and dropdowns
     line     = { 0.114, 0.165, 0.247 },  -- 1px borders and hairlines
-    line2    = { 0.165, 0.231, 0.341 },  -- brighter outer window border, checkbox edge
-    box      = { 0.055, 0.078, 0.130 },  -- section container fill, a step above bg
+    line2    = { 0.165, 0.231, 0.341 },  -- brighter: window outline, checkbox
+    box      = { 0.055, 0.078, 0.130 },  -- section box fill, a step above bg
     ink      = { 0.950, 0.970, 1.000 },  -- near-white primary text
-    dim      = { 0.700, 0.780, 0.880 },  -- secondary text, hints, unselected tabs
+    dim      = { 0.700, 0.780, 0.880 },  -- secondary text, hints, idle tabs
     faint    = { 0.550, 0.650, 0.780 },  -- placeholder text, off-state knob
-    arc      = { 0.247, 0.788, 0.949 },  -- ARC CYAN, the one accent (#3FC9F2)
+    arc      = { 0.247, 0.788, 0.949 },  -- the accent (#3FC9F2)
     arcDeep  = { 0.078, 0.353, 0.451 },  -- deep teal, hover borders
     btn      = { 0.110, 0.161, 0.243 },  -- raised navy button fill
     btnHover = { 0.150, 0.205, 0.295 },  -- button fill on hover
-    steel    = { 0.298, 0.400, 0.549 },  -- steel button border (cyan only on hover)
+    steel    = { 0.298, 0.400, 0.549 },  -- button border, cyan on hover
     blurple  = { 0.345, 0.396, 0.949 },  -- Discord #5865F2
 }
 
--- Layout constants. Row heights are deliberately tight: the locked template lets
--- the row height do the breathing, not padding.
+-- Layout constants, in pixels. Spacing comes from the row height, not padding.
 AT.LAY = {
     rowH = 24, descH = 20, hdr = 22,
-    ctrl = 230,          -- fallback control column when a section does not measure
-    gap  = 12,           -- between section blocks
+    ctrl = 230,          -- fallback when a section can't measure its column
+    gap  = 18,           -- between section blocks; any less and a titled
+                         -- block doesn't read as separate from the one above
     fieldW = 180,
-    sliderW = 110,       -- the locked template slider: whole cluster
-                         -- (slider + [-][value][+]) lands at ~190px, the
-                         -- same footprint as ArcSkin's range rows
+    sliderW = 110,       -- the slider; with the [-][value][+] stepper
+                         -- the cluster is ~190px, like ArcSkin's range rows
+    -- AT.Card: a card is cardMin to cardMax wide (a wide pane leaves the rest
+    -- empty rather than stretch it), cards sit cardGap apart, and the header
+    -- line is cardHead tall.
+    cardMin = 300, cardMax = 440, cardGap = 12, cardHead = 30,
 }
 
 local COL, WHITE, LAY = AT.COL, AT.WHITE, AT.LAY
 
--- ONE physical pixel in a frame's effective UI units. A literal edgeSize=1
--- rounds to ZERO on one side at fractional effective scales - the "missing
--- border on the checkbox" class of bug - so every edge is sized in real
--- pixels instead.
+-- One physical pixel in a frame's effective UI units. A literal edgeSize = 1
+-- rounds to zero on one side at fractional effective scales, so edges are
+-- sized in real pixels.
 function AT.Px(f)
     local _, physH = GetPhysicalScreenSize()
     local scale = (f and f.GetEffectiveScale and f:GetEffectiveScale())
@@ -110,13 +59,120 @@ function AT.Px(f)
     return (768 / physH) / scale
 end
 
--- The single most reused primitive: flat fill + 1px edge. The edge is FOUR
--- pixel-snapped color-texture strips, NOT a backdrop edge: backdrop edges
--- drop a side whenever the frame rests at a fractional pixel position (the
--- trembling-borders / missing-pill-top report), while plain textures ride
--- the client's texel snapping and stay whole at any position. The frame's
--- SetBackdropBorderColor is rerouted to recolor the strips, so every
--- existing call site (hover states, focus rings) keeps working unchanged.
+-- Hairline width for a frame: one device pixel when a UI unit is a whole
+-- number of device pixels. At a fractional scale a one-pixel strip can fall
+-- between two pixel columns and vanish, so there it is two, which always
+-- covers one solid column. Skin borders use it; SetUIScale re-applies it.
+AT.skinned = AT.skinned or setmetatable({}, { __mode = "k" })
+function AT.Hairline(f)
+    local px = AT.Px(f)
+    -- The frame's own total factor, not AT.uiScale: auto-fit alone is
+    -- fractional on most screens.
+    local v = (AT.ScaleFactor and AT.ScaleFactor(f)) or (AT.uiScale or 1)
+    if math.abs(v - math.floor(v + 0.5)) < 0.01 then return px end
+    return px * 2
+end
+
+-- Panel scale: a personal multiplier on top of auto-fit. It scales the whole
+-- window, so text and controls grow together and the layout holds. The 0.85
+-- default sits a touch below the auto-fit target.
+AT.uiScale = 0.85
+AT.windows = AT.windows or {}
+
+-- Auto-fit. At one unit per physical pixel a window covers designH / physH of
+-- the screen (37% at 1440p, 25% at 4K). Instead, a panel built REF_H units
+-- tall fills TARGET_H of the screen height at any resolution or UI scale.
+AT.TARGET_H = 0.60        -- share of screen height a reference panel fills
+AT.REF_H = 540            -- design height of a typical options panel
+AT.MAX_W, AT.MAX_H = 0.94, 0.92   -- hard caps as a share of the screen
+
+-- On-screen height is design height * scale (in UIParent units), so the scale
+-- for TARGET_H is TARGET_H * UIParent height / design height. Auto-fit, the
+-- saved uiScale and a large design size multiply, so the result is capped
+-- against both screen axes last: a panel can't grow past the screen.
+function AT.FitScale(designW, designH)
+    local uw, uh = UIParent:GetWidth(), UIParent:GetHeight()
+    if not (uw and uh and uh > 0) then return AT.Px(UIParent) * (AT.uiScale or 1) end
+    if not designH or designH <= 0 then return AT.Px(UIParent) * (AT.uiScale or 1) end
+    -- Against max(this window, REF_H): a taller window shrinks to the target
+    -- instead of overflowing, and a small popup keeps the reference scale so
+    -- it stays in proportion to the main panel.
+    local ref = designH > AT.REF_H and designH or AT.REF_H
+    local s = (AT.TARGET_H * uh / ref) * (AT.uiScale or 1)
+    -- Floor at the pixel-perfect scale first, then cap: flooring after the
+    -- caps could push an oversized window back past the screen.
+    local floor = AT.Px(UIParent)
+    if s < floor then s = floor end
+    local capH = AT.MAX_H * uh / designH
+    if s > capH then s = capH end
+    if designW and designW > 0 then
+        local capW = AT.MAX_W * uw / designW
+        if s > capW then s = capW end
+    end
+    return s
+end
+
+-- The scale a window gets from the size it was designed at.
+function AT.ScaleFor(w)
+    if not w then return AT.Px(UIParent) * (AT.uiScale or 1) end
+    return AT.FitScale(w._designW, w._designH)
+end
+
+-- Device pixels per UI unit of a frame, a window or any child. Read this, not
+-- AT.uiScale, to know whether units land on whole pixels: auto-fit is
+-- fractional on most screens (1.6 at 1440p) with the slider at 1.
+function AT.ScaleFactor(f)
+    local _, physH = GetPhysicalScreenSize()
+    if not physH or physH <= 0 then return AT.uiScale or 1 end
+    local s = (f and f.GetEffectiveScale and f:GetEffectiveScale())
+        or (UIParent and UIParent:GetEffectiveScale()) or 1
+    return s * (physH / 768)
+end
+
+-- Scale of a default-sized panel, for callers with no window in hand.
+function AT.WinScale()
+    return AT.FitScale(460, 540)
+end
+
+function AT.SetUIScale(v)
+    v = tonumber(v) or 1
+    if v < 0.7 then v = 0.7 elseif v > 2 then v = 2 end
+    AT.uiScale = v
+    for _, w in ipairs(AT.windows) do
+        if w and w.SetScale then
+            -- Each window's scale comes from its own design size and clamp.
+            local target = AT.ScaleFor(w)
+            -- A SetPoint offset is in the frame's own scaled space (screen
+            -- position = offset * scale), so rescaling alone slides the window
+            -- toward its anchor; re-offsetting by the ratio keeps it put.
+            local old = w:GetScale() or 1
+            local ratio = (target > 0) and (old / target) or 1
+            local pt, rel, relPt, x, y = w:GetPoint()
+            w:SetScale(target)
+            if pt and x and y and ratio ~= 1 then
+                w:ClearAllPoints()
+                w:SetPoint(pt, rel or UIParent, relPt or pt, x * ratio, y * ratio)
+            end
+            if w:IsShown() then AT.SnapWindow(w) end
+        end
+    end
+    -- Edge strips were sized for the old scale; re-size them once per change.
+    for f in pairs(AT.skinned) do
+        local e = f._atEdges
+        if e then
+            local px = AT.Hairline(f)
+            e.top:SetHeight(px)
+            e.bottom:SetHeight(px)
+            e.left:SetWidth(px)
+            e.right:SetWidth(px)
+        end
+    end
+end
+
+-- Flat fill plus a one-pixel edge. The edge is four color-texture strips, not
+-- a backdrop edge: a backdrop edge drops a side when the frame rests at a
+-- fractional pixel position, while plain textures stay whole. The frame's
+-- SetBackdropBorderColor is replaced to recolor the strips.
 local EDGE_KEYS = { "top", "bottom", "left", "right" }
 function AT.Skin(f, bg, borderCol)
     if not f._atEdges then
@@ -125,12 +181,9 @@ function AT.Skin(f, bg, borderCol)
         for _, k in ipairs(EDGE_KEYS) do
             local t = f:CreateTexture(nil, "BORDER")
             t:SetColorTexture(1, 1, 1, 1)
-            -- DEFAULT texel sampling on purpose (the ArcUI-proven config):
-            -- grid-snapping a strip that is exactly one physical pixel tall
-            -- can COLLAPSE it to zero rows at certain fractional positions
-            -- (both edges round to the same pixel). With default sampling a
-            -- hairline at a fractional spot renders slightly soft instead -
-            -- dimmer at worst, never absent.
+            -- Default texel sampling on purpose: snapping a one-pixel strip
+            -- to the grid can collapse it to zero rows at some fractional
+            -- positions. Unsnapped, it only renders a little soft there.
             e[k] = t
         end
         e.top:SetPoint("TOPLEFT", 0, 0)
@@ -148,7 +201,8 @@ function AT.Skin(f, bg, borderCol)
             end
         end
     end
-    local px = AT.Px(f)
+    AT.skinned[f] = true
+    local px = AT.Hairline(f)
     f._atEdges.top:SetHeight(px)
     f._atEdges.bottom:SetHeight(px)
     f._atEdges.left:SetWidth(px)
@@ -158,8 +212,8 @@ function AT.Skin(f, bg, borderCol)
     f:SetBackdropBorderColor(b[1], b[2], b[3], 1)
 end
 
--- pin a window's rect to the physical pixel grid: everything inside then
--- inherits an aligned origin, which is what keeps hairlines whole at rest
+-- Pins a window's rect to the physical pixel grid, so everything inside has
+-- an aligned origin and hairlines stay whole at rest.
 function AT.SnapWindow(p)
     local px = AT.Px(p)
     local l, t = p:GetLeft(), p:GetTop()
@@ -172,18 +226,18 @@ function AT.SnapWindow(p)
 end
 local Skin = AT.Skin
 
--- one dropdown pullout open at a time, panel-wide
+-- One dropdown pullout open at a time, panel-wide. Windows close it on
+-- mouse down and on hide.
 AT.openDropdown = nil
 function AT.CloseDropdown()
     if AT.openDropdown then AT.openDropdown:Hide(); AT.openDropdown = nil end
 end
 
---[[ CONTROLS ================================================================]]
+-- Controls
 
--- THE canonical toggle: a WoW-style square checkbox. The box is CONSTANT (it
--- never recolours); only the mark toggles. checkmark-minimal renders GREEN, so
--- desaturate BEFORE tinting or it stays green. The 20px mark in an 18px box
--- overhangs slightly, exactly like Blizzard's.
+-- Square checkbox. Only the mark toggles; the box never recolours. The
+-- checkmark-minimal atlas is green, so it is desaturated before tinting. The
+-- 20px mark overhangs the 18px box slightly, as Blizzard's does.
 function AT.MakeCheckbox(parent)
     local c = CreateFrame("Button", nil, parent, "BackdropTemplate")
     c:SetSize(18, 18); Skin(c, COL.well, COL.line2)
@@ -203,8 +257,7 @@ function AT.MakeCheckbox(parent)
     return c
 end
 
--- Raised action button: navy fill + STEEL border (never a cyan resting border),
--- cyan only on hover. Reads as raised against the sunken well fields.
+-- Raised button: navy fill and a steel border, cyan only on hover.
 function AT.MakeSmallButton(parent, label, w)
     local b = CreateFrame("Button", nil, parent, "BackdropTemplate")
     b:SetSize(w or 92, 22); Skin(b, COL.btn, COL.steel)
@@ -227,22 +280,70 @@ function AT.MakeSmallButton(parent, label, w)
     return b
 end
 
+-- Quiet button for secondary or destructive actions, so they don't compete
+-- with the primary one. Same geometry, so mixed rows line up; the fill and
+-- text drop a step and lift to the normal look on hover.
+function AT.MakeQuietButton(parent, label, w)
+    local b = AT.MakeSmallButton(parent, label, w)
+    b:SetBackdropColor(0, 0, 0, 0)
+    b:SetBackdropBorderColor(COL.line2[1], COL.line2[2], COL.line2[3], 1)
+    b.fs:SetTextColor(COL.dim[1], COL.dim[2], COL.dim[3])
+    b:SetScript("OnEnter", function()
+        b:SetBackdropColor(COL.btnHover[1], COL.btnHover[2], COL.btnHover[3], 1)
+        b:SetBackdropBorderColor(COL.arc[1], COL.arc[2], COL.arc[3], 1)
+        b.fs:SetTextColor(COL.ink[1], COL.ink[2], COL.ink[3])
+    end)
+    b:SetScript("OnLeave", function()
+        b:SetBackdropColor(0, 0, 0, 0)
+        b:SetBackdropBorderColor(COL.line2[1], COL.line2[2], COL.line2[3], 1)
+        b.fs:SetTextColor(COL.dim[1], COL.dim[2], COL.dim[3])
+    end)
+    return b
+end
+
+-- The check a see-through colour shows over: light cells on the swatch's own
+-- dark well, built on first use.
+local function SwatchCheck(b, w, h)
+    if b._check then return b._check end
+    local cells, s, iw, ih = {}, 4, w - 2, h - 2
+    for r = 0, math.ceil(ih / s) - 1 do
+        for c = 0, math.ceil(iw / s) - 1 do
+            if (r + c) % 2 == 0 then
+                local t = b:CreateTexture(nil, "ARTWORK")
+                t:SetTexture(WHITE)
+                t:SetVertexColor(COL.faint[1], COL.faint[2], COL.faint[3], 1)
+                t:SetPoint("TOPLEFT", 1 + c * s, -1 - r * s)
+                t:SetSize(math.min(s, iw - c * s), math.min(s, ih - r * s))
+                cells[#cells + 1] = t
+            end
+        end
+    end
+    b._check = cells
+    return cells
+end
+
 function AT.MakeSwatch(parent, w, h)
     local b = CreateFrame("Button", nil, parent, "BackdropTemplate")
-    b:SetSize(w or 24, h or 14); Skin(b, COL.well)
+    w, h = w or 24, h or 14
+    b:SetSize(w, h); Skin(b, COL.well)
     b.tex = b:CreateTexture(nil, "OVERLAY")
     b.tex:SetTexture(WHITE)
     b.tex:SetPoint("TOPLEFT", 1, -1); b.tex:SetPoint("BOTTOMRIGHT", -1, 1)
-    function b:SetColor(c) self.tex:SetVertexColor(c[1], c[2], c[3], 1) end
+    -- a: the opacity to show, over the check; nil draws the colour solid
+    function b:SetColor(c, a)
+        if a ~= nil or self._check then
+            for _, t in ipairs(SwatchCheck(self, w, h)) do t:SetShown(a ~= nil) end
+        end
+        self.tex:SetVertexColor(c[1], c[2], c[3], a or 1)
+    end
     b:SetScript("OnEnter", function() b:SetBackdropBorderColor(COL.arcDeep[1], COL.arcDeep[2], COL.arcDeep[3], 1) end)
     b:SetScript("OnLeave", function() b:SetBackdropBorderColor(COL.line[1], COL.line[2], COL.line[3], 1) end)
     return b
 end
 
--- THE Arc chevron: two rotated 1.5px bars (same as ArcSkin) - never a text
--- "v" / ">" glyph. One painter for the dropdown arrow AND every tree caret:
--- :SetDown(true) points down (dropdown, open branch), false points right
--- (shut branch). :SetColor(c) tints both bars. Mouse-transparent.
+-- Chevron drawn from two rotated 1.5px bars, for dropdowns and tree carets.
+-- :SetDown(true) points down, false points right; :SetDir("up" / "down" /
+-- "left" / "right") points any way; :SetColor(c) tints it. Mouse-transparent.
 function AT.MakeChevron(parent)
     local arrow = CreateFrame("Frame", nil, parent)
     arrow:SetSize(12, 12)
@@ -261,6 +362,22 @@ function AT.MakeChevron(parent)
             a2:SetPoint("CENTER", -0.5, -2); a2:SetRotation(math.rad(40))
         end
     end
+    -- the two missing directions are the mirror images of SetDown's pair
+    function arrow:SetDir(dir)
+        if dir == "down" or dir == "right" then
+            arrow:SetDown(dir == "down")
+            return
+        end
+        a1:ClearAllPoints(); a2:ClearAllPoints()
+        if dir == "up" then
+            a1:SetPoint("CENTER", -2, -0.5); a1:SetRotation(math.rad(50))
+            a2:SetPoint("CENTER", 2, -0.5); a2:SetRotation(math.rad(-50))
+        else
+            -- "left": tip on the left
+            a1:SetPoint("CENTER", 0.5, 2); a1:SetRotation(math.rad(40))
+            a2:SetPoint("CENTER", 0.5, -2); a2:SetRotation(math.rad(-40))
+        end
+    end
     function arrow:SetColor(c)
         a1:SetVertexColor(c[1], c[2], c[3], 1)
         a2:SetVertexColor(c[1], c[2], c[3], 1)
@@ -269,35 +386,86 @@ function AT.MakeChevron(parent)
     return arrow
 end
 
--- Windowed-scroll dropdown. itemsFn() -> { {value=,text=}, ... }, re-read on every
--- open so live lists stay current. Opens scrolled to the current value.
+-- Drag handle between two panes. axis "x": a 12-wide vertical strip dragged
+-- sideways; "y": a 12-tall one dragged up and down. The caller anchors it and
+-- gets cb.onStart(), cb.onDrag(delta) and cb.onStop(); delta is in the strip's
+-- units from the press point, right and up positive.
+function AT.MakeSplitter(parent, axis, cb)
+    cb = cb or {}
+    local s = CreateFrame("Frame", nil, parent)
+    s:EnableMouse(true)
+    if axis == "x" then s:SetWidth(12) else s:SetHeight(12) end
+    s.line = s:CreateTexture(nil, "ARTWORK")
+    s.dots = {}
+    for i = -1, 1 do
+        local d = s:CreateTexture(nil, "OVERLAY")
+        d:SetSize(3, 3)
+        if axis == "x" then d:SetPoint("CENTER", 0, i * 6)
+        else d:SetPoint("CENTER", i * 6, 0) end
+        s.dots[#s.dots + 1] = d
+    end
+    local function place()
+        local px = AT.Hairline(s)
+        s.line:ClearAllPoints()
+        if axis == "x" then
+            s.line:SetPoint("TOP", 0, 0); s.line:SetPoint("BOTTOM", 0, 0); s.line:SetWidth(px)
+        else
+            s.line:SetPoint("LEFT", 0, 0); s.line:SetPoint("RIGHT", 0, 0); s.line:SetHeight(px)
+        end
+    end
+    local function paint(hot)
+        local l = hot and COL.arc or COL.line
+        s.line:SetColorTexture(l[1], l[2], l[3], 1)
+        local c = hot and COL.arc or COL.faint
+        for _, d in ipairs(s.dots) do d:SetColorTexture(c[1], c[2], c[3], hot and 1 or 0.85) end
+    end
+    place()
+    paint(false)
+    s:SetScript("OnShow", place)
+    s:SetScript("OnEnter", function() paint(true) end)
+    s:SetScript("OnLeave", function() if not s._drag then paint(false) end end)
+    s:SetScript("OnMouseDown", function()
+        s._drag = true
+        paint(true)
+        local x0, y0 = GetCursorPosition()
+        local sc = s:GetEffectiveScale()
+        if cb.onStart then cb.onStart() end
+        s:SetScript("OnUpdate", function()
+            local x, y = GetCursorPosition()
+            local d = ((axis == "x") and (x - x0) or (y - y0)) / sc
+            if d ~= s._last then
+                s._last = d
+                if cb.onDrag then cb.onDrag(d) end
+            end
+        end)
+    end)
+    s:SetScript("OnMouseUp", function()
+        s._drag, s._last = nil, nil
+        s:SetScript("OnUpdate", nil)
+        paint(false)
+        if cb.onStop then cb.onStop() end
+    end)
+    return s
+end
+
 function AT.MakeDropdown(owner, parent, w, itemsFn, get, set, onSelect)
     local b = CreateFrame("Button", nil, parent, "BackdropTemplate")
     b:SetSize(w or LAY.fieldW, 20); Skin(b, COL.well)
     local vf = b:CreateFontString(nil, "OVERLAY")
     vf:SetFont(STANDARD_TEXT_FONT, 11, "")
     vf:SetPoint("LEFT", 8, 0); vf:SetPoint("RIGHT", -18, 0); vf:SetJustifyH("LEFT")
+    -- itemsFn() -> { {value=,text=}, ... }, re-read on every open. The field
+    -- is one line: bounded text wraps by default and would spill over the box.
+    vf:SetWordWrap(false)
     vf:SetTextColor(COL.ink[1], COL.ink[2], COL.ink[3])
-    -- drawn chevron (AT.MakeChevron) - never a text "v" glyph
     local arrow = AT.MakeChevron(b)
     arrow:SetPoint("RIGHT", -5, 0)
     b:SetScript("OnEnter", function() b:SetBackdropBorderColor(COL.arcDeep[1], COL.arcDeep[2], COL.arcDeep[3], 1) end)
     b:SetScript("OnLeave", function() b:SetBackdropBorderColor(COL.line[1], COL.line[2], COL.line[3], 1) end)
 
-    function b.Refresh()
-        local cur = get()
-        for _, it in ipairs(itemsFn() or {}) do
-            if it.value == cur then vf:SetText(it.text) return end
-        end
-        vf:SetText(cur ~= nil and tostring(cur) or "")
-    end
-    b.Refresh()
-
-    -- Auto width (w == nil): the field is exactly as long as the LONGEST
-    -- option name plus insets (8 text + 18 chevron), floored at 80 and
-    -- capped at 300 so a runaway name cannot eat the row. The pullout below
-    -- always copies the field width, so the two stay edge to edge. An
-    -- explicit w is honored untouched (hand-tuned call sites).
+    -- With no w, the field fits the longest option name plus insets, clamped
+    -- to 80-300 so a runaway name can't eat the row. The pullout copies the
+    -- field width.
     local function SizeToItems(items)
         if w then return end
         local fs = AT._measureFS
@@ -313,12 +481,27 @@ function AT.MakeDropdown(owner, parent, w, itemsFn, get, set, onSelect)
                 or fs:GetStringWidth() or 0
             if tw > widest then widest = tw end
         end
-        local want = math.floor(widest + 26 + 0.5)
+        -- The insets take 26 (8 text + 18 chevron): round up and keep a few
+        -- pixels of slack so the text never touches the bound.
+        local want = math.ceil(widest) + 30
         if want < 80 then want = 80 end
         if want > 300 then want = 300 end
         b:SetWidth(want)
     end
-    SizeToItems()
+
+    -- Re-reads the value and re-sizes to the current items: a list that
+    -- depends on the selected record holds only a placeholder at build time.
+    -- LayoutPage calls this on every sync through row._sync.
+    function b.Refresh()
+        local cur = get()
+        local items = itemsFn() or {}
+        SizeToItems(items)
+        for _, it in ipairs(items) do
+            if it.value == cur then vf:SetText(it.text) return end
+        end
+        vf:SetText(cur ~= nil and tostring(cur) or "")
+    end
+    b.Refresh()
 
     b:SetScript("OnClick", function()
         if AT.openDropdown and AT.openDropdown._owner == b then AT.CloseDropdown() return end
@@ -348,6 +531,7 @@ function AT.MakeDropdown(owner, parent, w, itemsFn, get, set, onSelect)
             ib.t = ib:CreateFontString(nil, "OVERLAY")
             ib.t:SetFont(STANDARD_TEXT_FONT, 11, "")
             ib.t:SetPoint("LEFT", 8, 0); ib.t:SetPoint("RIGHT", -6, 0); ib.t:SetJustifyH("LEFT")
+            ib.t:SetWordWrap(false)
             rows[i] = ib
         end
         local function draw()
@@ -374,17 +558,12 @@ function AT.MakeDropdown(owner, parent, w, itemsFn, get, set, onSelect)
     return b
 end
 
---[[ WINDOW CHROME ===========================================================]]
+-- Window chrome
 
--- Solid navy window, panel title bar ("Word1" cyan + rest light), boxed close,
--- draggable, resizable. minW/minH matter: these pages do not scroll, they CLIP.
--- Arc scroll region (canonized from Arc Pings): plain ScrollFrame, slim
--- 4px well-colored track on the right edge, proportional CYAN thumb that
--- only shows when there is overflow, mouse-wheel driven. Never use
--- UIPanelScrollFrameTemplate (stone buttons) in an Arc panel.
--- Returns host, content. Size the CONTENT's height after laying out its
--- children, then call host:UpdateScroll(). Pass an existing region (e.g.
--- a multiline EditBox) as `child` to scroll it instead of a new frame.
+-- Scroll region: a plain ScrollFrame with a thin track and a thumb shown only
+-- on overflow. Returns host, content: set the content's height after laying
+-- out its children, then call host:UpdateScroll(). Pass an existing region (a
+-- multiline EditBox) as child to scroll it instead of a new frame.
 function AT.MakeScroll(parent, child)
     local host = CreateFrame("ScrollFrame", nil, parent)
     local content = child or CreateFrame("Frame", nil, host)
@@ -441,17 +620,17 @@ function AT.CreateWindow(globalName, opts)
     local p = CreateFrame("Frame", globalName, UIParent, "BackdropTemplate")
     p:SetSize(math.max(minW, opts.w or 460), math.max(minH, opts.h or 540))
     p:SetPoint("CENTER", 0, 40)
-    -- PIXEL-PERFECT SCALE (the ElvUI strategy - the structural hairline
-    -- fix): scale the window so ONE unit inside it equals ONE physical
-    -- pixel. A 1px line then always occupies exactly one pixel row, at any
-    -- position and any panel size - it cannot vanish, tremble, or soften.
-    -- SnapWindow keeps the origin on the grid; inside, integer math IS
-    -- pixel math. Re-applied when the resolution or UI scale changes.
-    p:SetScale(AT.Px(UIParent))
+    -- Pages clip rather than scroll, so minW / minH matter. The design size
+    -- drives this window's own fit and clamp (AT.FitScale).
+    p._designW = math.max(minW, opts.w or 460)
+    p._designH = math.max(minH, opts.h or 540)
+    p:SetScale(AT.ScaleFor(p))
+    AT.windows[#AT.windows + 1] = p
     p:RegisterEvent("UI_SCALE_CHANGED")
     p:RegisterEvent("DISPLAY_SIZE_CHANGED")
     p:SetScript("OnEvent", function(self)
-        self:SetScale(AT.Px(UIParent))
+        -- the screen itself changed, so the clamp has to be recomputed
+        self:SetScale(AT.ScaleFor(self))
         if self:IsShown() then AT.SnapWindow(self) end
     end)
     p:SetFrameStrata("DIALOG"); p:SetToplevel(true); p:SetClampedToScreen(true)
@@ -509,18 +688,16 @@ function AT.CreateWindow(globalName, opts)
         local sizing
         grip:SetScript("OnMouseDown", function()
             AT.CloseDropdown()
-            -- PIN THE TOP-LEFT FIRST. A CENTER-anchored frame grows symmetrically,
-            -- so sizing from the corner lurches the whole window.
+            -- Pin the top-left first: a CENTER-anchored frame grows
+            -- symmetrically, so sizing from the corner would lurch the window.
             local l, t = p:GetLeft(), p:GetTop()
             if l and t then
                 p:ClearAllPoints()
                 p:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", l, t)
             end
-            -- MANUAL SIZING, never StartSizing: on a pixel-scaled window
-            -- (SetScale(AT.Px)) the client can compute StartSizing's grab
-            -- offset in the wrong coordinate space and the frame BALLOONS
-            -- the moment the drag begins. Cursor deltas divided by the
-            -- window's own effective scale are exact in any scale.
+            -- Manual sizing instead of StartSizing: on a scaled window the
+            -- client can compute StartSizing's grab offset in the wrong
+            -- coordinate space, and the frame balloons as the drag begins.
             local cx, cy = GetCursorPosition()
             sizing = { w = p:GetWidth(), h = p:GetHeight(), x = cx, y = cy }
             local maxW, maxH = opts.maxW or 900, opts.maxH or 1000
@@ -544,16 +721,14 @@ function AT.CreateWindow(globalName, opts)
             if p.RefreshActive then p:RefreshActive() end
         end)
     end
-    -- Frames spawn SHOWN. A toggle-style opener (if IsShown then Hide) sees
-    -- the brand-new window as open and immediately closes it, costing the
-    -- user a second slash command (the Arc Bonus Roll two-/abr bug). A
-    -- window is created closed; the caller shows it.
+    -- Frames are created shown, so a toggle-style opener would close the new
+    -- window at once. It starts hidden; the caller shows it.
     p:Hide()
     return p
 end
 
--- Chip tabs sitting on a CONTINUOUS cyan line. tabs = { "General", "Alerts" }.
--- Returns a select(name) function; pages are created by the caller via NewPage.
+-- Chip tabs on one continuous cyan line. tabs = { "General", "Alerts" }; the
+-- caller makes each pages[name] with NewPage. Returns select(name).
 function AT.AddTabs(p, tabs, pages, y)
     y = y or -34
     p._tabs = {}
@@ -610,13 +785,12 @@ function AT.AddTabs(p, tabs, pages, y)
     return select
 end
 
---[[ ROW ENGINE ==============================================================]]
+-- Row engine
 
 function AT.NewPage(parent)
     local pg = CreateFrame("Frame", nil, parent)
-    -- ONE page = ONE panel (the ArcSkin win.page law): a flat panel-colored
-    -- body that section boxes nest inside - never floating boxes on bare
-    -- window background
+    -- One flat panel-colored body per page, so section boxes nest inside it
+    -- instead of floating on the bare window background.
     pg._bg = pg:CreateTexture(nil, "BACKGROUND", nil, -8)
     pg._bg:SetTexture(WHITE)
     pg._bg:SetVertexColor(COL.panel[1], COL.panel[2], COL.panel[3], 1)
@@ -632,6 +806,9 @@ function AT.AddRow(pg, h, visibleFn)
     local row = CreateFrame("Frame", nil, (sec and sec.box) or pg)
     h = h or LAY.rowH
     row:SetHeight(h); row._h = h; row._visibleFn = visibleFn
+    -- The row's page, so a control that had to guess its size on the first
+    -- pass (a tab strip) can ask for the next-frame re-pass.
+    row._pg = pg
     row._ctrlX = (sec and sec.ctrlX) or LAY.ctrl
     if sec then sec.rows[#sec.rows + 1] = row else pg._rows[#pg._rows + 1] = row end
     return row
@@ -645,15 +822,42 @@ function AT.RowLabel(row, text)
     return fs
 end
 
--- ── tab strip (the ArcSkin/ProcTracker painter, ported exactly) ─────────────
--- Physical chips on ONE arc-cyan attach line spanning the strip. Z-order does
--- the classic-attached-tab trick: unselected chips sit UNDER the line (+1) so
--- it covers their bottom edges, the line lives at +2, and the selected chip
--- rises ABOVE it (+3) with a window-bg fill and no bottom edge, so it notches
--- through and opens into the page below. Chips wrap to a second row when the
--- strip is too narrow (same maxW guard as ArcSkin). Set() is pool-based and
--- idempotent - call it from a _sync on every refresh. fontSize: 12 = main
--- row, 11 = sub/section rows. All edges are 1px strips, DEFAULT sampling.
+-- The one-version "new" mark: a small cyan-outlined word for a tab chip, a
+-- card or a row; the caller anchors it. SetText sizes it to the text in whole
+-- units and returns the width, plus true when the text measured 0 (a guess).
+function AT.NewChip(parent, text)
+    local c = CreateFrame("Frame", nil, parent, "BackdropTemplate")
+    c:SetHeight(14)
+    Skin(c, { 0, 0, 0, 0 }, COL.arc)
+    c.fs = c:CreateFontString(nil, "OVERLAY")
+    c.fs:SetFont(STANDARD_TEXT_FONT, 8, "")
+    c.fs:SetPoint("CENTER", 0, 0)
+    c.fs:SetTextColor(COL.arc[1], COL.arc[2], COL.arc[3])
+    function c:SetText(t)
+        t = t or "NEW"
+        local fs = self.fs
+        fs:SetText(t)
+        local w = (fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth())
+            or fs:GetStringWidth() or 0
+        local guessed = false
+        if type(w) ~= "number" or w <= 0 then
+            w = #t * 8 * 0.62
+            guessed = true
+        end
+        local cw = math.ceil(w) + 8
+        self:SetWidth(cw)
+        return cw, guessed
+    end
+    c:SetText(text)
+    return c
+end
+
+-- Tab strip: chips on one cyan line. Unselected chips sit under the line (+1)
+-- so it hides their bottom edges; the selected one sits above it (+3) with no
+-- bottom edge, opening into the page below. Chips wrap when the strip is too
+-- narrow. Set() is pooled and idempotent: call it from a _sync.
+-- Set(names, active, onClick, fontSize, badges): badges is optional, a map of
+-- chip name to mark text, and puts that mark inside the chip after its label.
 function AT.TabRow(parent)
     local strip = CreateFrame("Frame", nil, parent)
     strip._tabs = {}
@@ -679,26 +883,29 @@ function AT.TabRow(parent)
             e:Show()
         end
     end
-    function strip:Set(names, active, onClick, fontSize)
+    function strip:Set(names, active, onClick, fontSize, badges)
         self._lineF:SetFrameLevel(self:GetFrameLevel() + 2)
-        -- what the selected chip "opens into": window bg by default
-        -- (ArcSkin's context), the page panel when the strip lives inside a
-        -- panel-bodied page (set strip._openFill = COL.panel there)
+        -- The selected chip's fill: the window bg, or set strip._openFill =
+        -- COL.panel when the strip sits on a panel-bodied page.
         local open = self._openFill or COL.bg
         local chipH = 24
         local x, rowY = 0, 0
-        -- usable width: on the FIRST layout pass the strip (and its row)
-        -- have no resolved size yet - walk up to the page, which is
-        -- anchored at Build time. A wrong fallback here wrapped the chips
-        -- over the content on first open.
-        local maxW
+        -- On the first layout pass the strip has no width yet, so walk up the
+        -- parents. Only the strip's own width is reliable: a parent's can be
+        -- wider, and the 500 fallback is a number. Either counts as a guess.
+        local maxW, guessed
         local probe = self
-        for _ = 1, 4 do
+        for depth = 1, 4 do
             if not probe then break end
             local w = probe:GetWidth()
-            if w and w > 50 then maxW = w break end
+            if w and w > 50 then
+                maxW = w
+                if depth > 1 then guessed = true end
+                break
+            end
             probe = probe:GetParent()
         end
+        if not maxW then guessed = true end
         maxW = (maxW or 500) - 4
         for i = 1, math.max(#names, #self._tabs) do
             local name, tb = names[i], self._tabs[i]
@@ -721,7 +928,35 @@ function AT.TabRow(parent)
                     tb:SetHeight(chipH)
                     tb.fs:SetFont(STANDARD_TEXT_FONT, fontSize or 12, "")
                     tb.fs:SetText(name)
-                    local w = math.floor((tb.fs:GetStringWidth() or 40) + 24 + 0.5)
+                    -- A FontString can measure 0 right after SetFont:
+                    -- estimate, and count it as a guess.
+                    local sw = tb.fs:GetStringWidth()
+                    if type(sw) == "number" and sw <= 0 then
+                        sw = #name * (fontSize or 12) * 0.55
+                        guessed = true
+                    end
+                    local w = math.floor((sw or 40) + 24 + 0.5)
+                    -- A mark widens its chip rather than squeezing the label:
+                    -- the label keeps the left inset, the mark the right one.
+                    local badge = badges and badges[name]
+                    if badge then
+                        tb.badge = tb.badge or AT.NewChip(tb)
+                        local bw, bGuess = tb.badge:SetText(badge)
+                        if bGuess then guessed = true end
+                        w = w + 4 + bw
+                        tb.fs:ClearAllPoints()
+                        tb.fs:SetPoint("LEFT", 12, 0)
+                        tb.badge:ClearAllPoints()
+                        tb.badge:SetPoint("RIGHT", -12, 0)
+                        tb.badge:Show()
+                        tb._badged = true
+                    elseif tb._badged then
+                        -- a pooled chip that wore a mark goes back to plain
+                        tb.badge:Hide()
+                        tb.fs:ClearAllPoints()
+                        tb.fs:SetPoint("CENTER", 0, 0)
+                        tb._badged = nil
+                    end
                     tb:SetWidth(w)
                     if x + w > maxW and x > 0 then x = 0; rowY = rowY - (chipH + 4) end
                     tb:ClearAllPoints()
@@ -730,6 +965,8 @@ function AT.TabRow(parent)
                     local on = (name == active)
                     tb._active = on
                     tb:SetFrameLevel(self:GetFrameLevel() + (on and 3 or 1))
+                    -- over the chip's own fill whatever level the chip took
+                    if tb._badged then tb.badge:SetFrameLevel(tb:GetFrameLevel() + 1) end
                     if on then
                         -- open bottom: fill continuous with whatever sits
                         -- under the line, arc side/top edges
@@ -761,42 +998,54 @@ function AT.TabRow(parent)
                 end
             end
         end
-        -- pin the attach line to the LAST chip row's bottom edge (1px up,
-        -- so it overlays chip bottoms exactly like ArcSkin's yOff - 1)
+        -- Pin the line to the last chip row's bottom edge, 1px up so it
+        -- overlays the chip bottoms.
         local h = -rowY + chipH
         self._lineF:ClearAllPoints()
         self._lineF:SetPoint("TOPLEFT", 0, -(h - 1))
         self._lineF:SetPoint("TOPRIGHT", 0, -(h - 1))
-        return h
+        -- A guess lays the page out again on the next frame (LayoutPage's
+        -- capped re-pass). Only for a row that will show: a hidden one would
+        -- use up the page's three tries.
+        if guessed then
+            local row = self:GetParent()
+            local pg = row and row._pg
+            if pg and ((not row._visibleFn) or row._visibleFn()) then
+                pg._sizeUnresolved = true
+            end
+        end
+        return h, guessed == true
     end
     return strip
 end
 
 function AT.Tooltip(region, title, body)
     region:HookScript("OnEnter", function(self)
-        local b = (type(body) == "function") and body() or body
-        if not b or b == "" then return end
+        -- A body function that returns nil means no tooltip right now. Two
+        -- steps on purpose: `f() or body` would hand back the function.
+        local b = body
+        if type(b) == "function" then b = b() end
+        if type(b) ~= "string" or b == "" then return end
+        local t = title
+        if type(t) == "function" then t = t() end
+        if type(t) ~= "string" then t = "" end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:AddLine((type(title) == "function") and title() or title, 1, 1, 1)
+        GameTooltip:AddLine(t, 1, 1, 1)
         GameTooltip:AddLine(b, 0.75, 0.82, 0.92, true)
         GameTooltip:Show()
     end)
     region:HookScript("OnLeave", function() GameTooltip:Hide() end)
 end
 
--- COLLAPSIBLE SECTION. A 22px header bar the width of the box: title left,
--- Blizzard's own expand arrow pinned RIGHT (their CollapseButtonTemplate anchors
--- it RIGHT,-6 -- never beside the label), whole bar clickable. Collapsed, the bar
--- keeps a cyan underline so a shut section still reads as Arc.
---   opts = { visibleFn, side = "L"/"R", ctrlX, collapsible = false, store = table }
--- `store` is any table you own; the open/shut state is saved under the title.
+-- opts = { visibleFn, side = "L"/"R", ctrlX, collapsible = false, store = table }
+-- A collapsible section has a clickable header bar, arrow on the left; shut,
+-- it keeps a cyan underline. Its open/shut state is saved in `store` (any
+-- table you own) under the title.
 function AT.Section(pg, text, opts)
     opts = opts or {}
     local titled = (text ~= nil and text ~= "")
-    -- SOLID PAGE law (Arc, 2026-09-16, supersedes boxed sections): the page
-    -- is ONE continuous panel like WoW/WeakAuras options - sections are
-    -- INVISIBLE layout containers, separated by their uppercase cyan
-    -- headers and row spacing, never by cut-out boxes
+    -- A plain section is an invisible layout container on the page's one
+    -- panel, set apart by its header and spacing rather than a box.
     local box = CreateFrame("Frame", nil, pg, "BackdropTemplate")
     box:SetClipsChildren(true)
     local sec = {
@@ -804,23 +1053,29 @@ function AT.Section(pg, text, opts)
         ctrlX = opts.ctrlX or LAY.ctrl, collapsed = false, f = 1, store = opts.store,
     }
     if titled and opts.collapsible then
+        -- A collapsible section is a real box: something you open and shut
+        -- has to show what it contains.
         local bar = CreateFrame("Button", nil, pg, "BackdropTemplate")
         bar:SetHeight(LAY.hdr); Skin(bar, COL.panel, COL.line)
+        local arrow = AT.MakeChevron(bar)
+        arrow:SetPoint("LEFT", 7, 0)
         local title = bar:CreateFontString(nil, "OVERLAY")
-        title:SetFont(STANDARD_TEXT_FONT, 11, ""); title:SetPoint("LEFT", 9, 0)
+        title:SetFont(STANDARD_TEXT_FONT, 11, "")
+        title:SetPoint("LEFT", arrow, "RIGHT", 6, 0)
         title:SetTextColor(COL.arc[1], COL.arc[2], COL.arc[3]); title:SetText(text)
-        local arrow = bar:CreateTexture(nil, "OVERLAY")
-        arrow:SetSize(11, 11); arrow:SetPoint("RIGHT", -7, 0)
         local rule = bar:CreateTexture(nil, "OVERLAY")
         rule:SetTexture(WHITE)
         rule:SetVertexColor(COL.arc[1], COL.arc[2], COL.arc[3], 1)
         rule:SetPoint("BOTTOMLEFT", 1, 1); rule:SetPoint("BOTTOMRIGHT", -1, 1)
         rule:SetHeight(1); rule:Hide()
+        -- the body is a real container while it is open
+        Skin(box, COL.box, COL.line)
         sec.hit, sec.title, sec.arrow, sec.rule = bar, title, arrow, rule
+        sec.boxed = true
         local function paint(hot)
             local c = hot and COL.ink or COL.arc
             title:SetTextColor(c[1], c[2], c[3])
-            arrow:SetVertexColor(c[1], c[2], c[3], 1)
+            arrow:SetColor(c)
             local f = hot and COL.btnHover or COL.panel
             bar:SetBackdropColor(f[1], f[2], f[3], 1)
         end
@@ -853,7 +1108,6 @@ function AT.Section(pg, text, opts)
                         if s.page then pages[s.page] = true end
                     end
                     for p2 in pairs(pages) do AT.LayoutPage(p2) end
-                    -- ZERO IDLE COST: the driver dies the moment nothing moves
                     if not any then drv:SetScript("OnUpdate", nil); AT.animDriver = nil end
                 end)
             end
@@ -862,22 +1116,271 @@ function AT.Section(pg, text, opts)
             sec.collapsed, sec.f = true, 0
         end
     elseif titled then
-        -- ArcSkin boxtitle law: cyan, font 10, ALWAYS uppercase
         local t = pg:CreateFontString(nil, "OVERLAY")
         t:SetFont(STANDARD_TEXT_FONT, 10, "")
         t:SetTextColor(COL.arc[1], COL.arc[2], COL.arc[3])
         t:SetText(string.upper(text))
         sec.title = t
+        -- A 10px title alone doesn't read as a boundary, so a hairline under
+        -- it spans the section and gives the block a visible top edge.
+        local hr = pg:CreateTexture(nil, "ARTWORK")
+        hr:SetTexture(WHITE)
+        hr:SetVertexColor(COL.line2[1], COL.line2[2], COL.line2[3], 1)
+        sec.hr = hr
+        -- No buttons on a section title: a header sits right under the
+        -- previous section's content, so a button there has no clear owner.
+        -- Actions go in rows (AT.RowButton).
     end
     pg._sections[#pg._sections + 1] = sec
     pg._curSection = sec
     return box
 end
 
--- Flow rows, size each box to its VISIBLE rows, and place every single-control
--- row's control on ONE column measured per section.
+-- Page scrolling in place: LayoutPage flows everything from pg._startY, so a
+-- scroll offsets _startY and clips the page. Pages get re-parented at runtime
+-- (the icon editor moves between panes), which a scroll child would have to
+-- follow; an offset doesn't care.
+function AT.MakeScrollable(pg)
+    if not pg or pg._scroll then return pg end
+    pg:SetClipsChildren(true)
+    pg:EnableMouseWheel(true)
+    pg._scrollOff = 0
+    local track = CreateFrame("Frame", nil, pg, "BackdropTemplate")
+    track:SetWidth(5)
+    track:SetPoint("TOPRIGHT", -1, -3)
+    track:SetPoint("BOTTOMRIGHT", -1, 3)
+    Skin(track, COL.well, COL.well)
+    local thumb = track:CreateTexture(nil, "OVERLAY")
+    thumb:SetTexture(WHITE)
+    thumb:SetVertexColor(COL.arc[1], COL.arc[2], COL.arc[3], 0.8)
+    thumb:SetPoint("TOPLEFT", 0, 0)
+    thumb:SetPoint("TOPRIGHT", 0, 0)
+    track:Hide()
+    local function overflow()
+        local viewH = pg:GetHeight() or 0
+        return math.max(0, (pg._contentH or 0) - viewH), viewH
+    end
+    pg._scroll = {
+        track = track,
+        overflow = overflow,
+        paint = function()
+            local over, viewH = overflow()
+            if over <= 1 or viewH <= 0 then track:Hide() return end
+            -- Set on every paint: a re-parented page takes a new base level,
+            -- and a level fixed at build time would sink under the rows.
+            track:SetFrameLevel(pg:GetFrameLevel() + 30)
+            track:Show()
+            local th = math.max(20, viewH * (viewH / (pg._contentH or viewH)))
+            local travel = math.max(0, viewH - th - 6)
+            local t = -travel * ((pg._scrollOff or 0) / over)
+            thumb:SetHeight(th)
+            thumb:ClearAllPoints()
+            thumb:SetPoint("TOPLEFT", 0, t)
+            thumb:SetPoint("TOPRIGHT", 0, t)
+        end,
+    }
+    pg:SetScript("OnMouseWheel", function(_, delta)
+        local over = overflow()
+        -- A page left scrolled past a shorter end still turns back.
+        if over <= 0 and (pg._scrollOff or 0) <= 0 then return end
+        local cur = (pg._scrollOff or 0) - delta * 36
+        if cur < 0 then cur = 0 elseif cur > over then cur = over end
+        if cur == pg._scrollOff then return end
+        pg._scrollOff = cur
+        AT.CloseDropdown()
+        AT.LayoutPage(pg)
+    end)
+    return pg
+end
+
+-- One section's rows inside its box: each row's _sync, the label column, the
+-- rows top down, the controls on the column. bw: the box's width when the
+-- caller knows it (a card), else measured. synced: the rows' _sync already ran
+-- this pass. Returns the rows' full height.
+local function LayRows(pg, sec, side, bw, synced)
+    -- Sync before measuring: a label that arrives in _sync would otherwise be
+    -- measured empty and squeeze the column.
+    if not synced then
+        for _, r in ipairs(sec.rows) do
+            if r._sync then r._sync() end
+        end
+    end
+    -- Unbounded width: GetStringWidth reports the truncated width, and the
+    -- column would ratchet down pass after pass.
+    local col
+    for _, r in ipairs(sec.rows) do
+        if r._colLabel and ((not r._visibleFn) or r._visibleFn()) then
+            local fs = r._colLabel
+            local w = (fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth())
+                   or fs:GetStringWidth() or 0
+            w = 10 + w + 16
+            if not col or w > col then col = w end
+        end
+    end
+    local by = -2
+    for _, row in ipairs(sec.rows) do
+        if (not row._visibleFn) or row._visibleFn() then
+            row:ClearAllPoints()
+            row:SetPoint("TOPLEFT", sec.box, "TOPLEFT", 6, by)
+            row:SetPoint("TOPRIGHT", sec.box, "TOPRIGHT", -6, by)
+            row:Show(); by = by - row._h
+        else row:Hide() end
+    end
+    if col then
+        -- An anchored frame has no width until the client lays it out, so on
+        -- the first pass the box measures 0. Derive it from the page (sized by
+        -- the window) with the section insets.
+        bw = bw or sec.box:GetWidth() or 0
+        if bw <= 60 then
+            local pw = pg:GetWidth() or 0
+            if pw > 60 then
+                bw = (side and (pw / 2) or pw) - 12
+            end
+        end
+        -- Still unknown: ask for one more pass on the next frame.
+        if bw <= 60 then pg._sizeUnresolved = true end
+        if bw > 60 then
+            -- Cap the column so the widest control fits: the box clips its
+            -- children, so an overhanging one is cut off.
+            local widest = 34
+            for _, r in ipairs(sec.rows) do
+                if r._colCtrl and ((not r._visibleFn) or r._visibleFn()) then
+                    local cw = r._colCtrl:GetWidth() or 0
+                    if cw > widest then widest = cw end
+                end
+            end
+            local cap = bw - widest - 12
+            if col > cap then col = math.max(12, cap) end
+        end
+        for _, r in ipairs(sec.rows) do
+            if r._colCtrl then
+                r._colCtrl:ClearAllPoints()
+                r._colCtrl:SetPoint("LEFT", r, "LEFT", col, 0)
+                -- _colFill = true stretches the control to the row's right
+                -- edge; a frame stops it at that frame.
+                if r._colFill == true then
+                    r._colCtrl:SetPoint("RIGHT", r, "RIGHT", -12, 0)
+                elseif r._colFill then
+                    r._colCtrl:SetPoint("RIGHT", r._colFill, "LEFT", -8, 0)
+                end
+                if r._colLabel then r._colLabel:SetPoint("RIGHT", r, "LEFT", col - 6, 0) end
+            end
+        end
+    end
+    return math.max(10, -by + 3)
+end
+
+-- The narrowest a card can be with nothing cut: its header line, or its widest
+-- label beside its widest control and what trails that control (_colTrail).
+function AT.CardNeed(sec)
+    local function W(fs)
+        local w = (fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth()) or fs:GetStringWidth() or 0
+        return math.ceil(w)
+    end
+    local lab, ctrl = 0, 0
+    for _, r in ipairs(sec.rows) do
+        if (not r._visibleFn) or r._visibleFn() then
+            if r._colLabel then
+                local w = W(r._colLabel)
+                if w > lab then lab = w end
+            end
+            if r._colCtrl then
+                local w = (r._colCtrl:GetWidth() or 0) + (r._colTrail or 0)
+                if w > ctrl then ctrl = w end
+            end
+        end
+    end
+    -- the row insets, the label's margins and the column's right margin
+    local need = lab + ctrl + 50
+    local c = sec.card
+    if c then
+        local head = 6 + 8 + 18 + 8 + W(c.title) + 16 + W(c.note) + 8 + 6
+        if head > need then need = head end
+    end
+    return need
+end
+
+-- A run of card sections from y down: the hidden ones hidden, the rest in
+-- lines of as many as fit (up to three) at one width between the cardMin and
+-- cardMax widths, left aligned, each line as tall as its tallest card. A wide
+-- pane leaves the rest of the line empty. Returns the y under them.
+function AT.LayoutCards(pg, run, y)
+    local shown = {}
+    for _, sec in ipairs(run) do
+        local vis = (not sec.visibleFn) or sec.visibleFn()
+        if vis then
+            vis = false
+            for _, r in ipairs(sec.rows) do
+                if (not r._visibleFn) or r._visibleFn() then vis = true break end
+            end
+        end
+        if vis then shown[#shown + 1] = sec else sec.box:Hide() end
+    end
+    if #shown == 0 then return y end
+    -- every row synced first: the widths below read their words
+    for _, sec in ipairs(shown) do
+        for _, r in ipairs(sec.rows) do
+            if r._sync then r._sync() end
+        end
+    end
+    local pw = pg:GetWidth() or 0
+    if pw <= 60 then
+        -- no width on the first pass: one to a line now, the next pass lines them up
+        pg._sizeUnresolved = true
+        pw = LAY.cardMax + 12
+    end
+    local avail = pw - 12
+    local need = LAY.cardMin
+    for _, sec in ipairs(shown) do
+        local n = AT.CardNeed(sec)
+        if n > need then need = n end
+    end
+    local per, w = 1, math.floor(math.min(avail, math.max(LAY.cardMax, need)))
+    for k = 3, 2, -1 do
+        local kw = math.min(LAY.cardMax, math.floor((avail - (k - 1) * LAY.cardGap) / k))
+        if kw >= need then
+            per, w = k, kw
+            break
+        end
+    end
+    local idx = 1
+    while idx <= #shown do
+        if idx > 1 then y = y - LAY.cardGap end
+        local last = math.min(#shown, idx + per - 1)
+        local lineH = 0
+        for k = idx, last do
+            local sec = shown[k]
+            sec.box:ClearAllPoints()
+            sec.box:SetPoint("TOPLEFT", pg, "TOPLEFT", 6 + (k - idx) * (w + LAY.cardGap), y)
+            sec.box:SetWidth(w)
+            sec.box:Show()
+            -- the rows, and a little room under the last one
+            local h = LayRows(pg, sec, nil, w, true) + 5
+            if h > lineH then lineH = h end
+        end
+        for k = idx, last do shown[k].box:SetHeight(lineH) end
+        y = y - lineH
+        idx = last + 1
+    end
+    return y - LAY.gap
+end
+
+-- Flows the rows, sizes each box to its visible rows and aligns controls on
+-- one column per section; call it after anything shows or hides a row. Each
+-- pass runs row._sync (builders set it; custom rows set their own) and hides
+-- any row or section whose visibleFn returns false. Cards (AT.Card) that follow
+-- each other flow in lines (AT.LayoutCards).
 function AT.LayoutPage(pg)
     if not (pg and pg._sections) then return end
+    if pg._scroll then
+        -- Clamped against the last measured content; it is one pass stale only
+        -- when content shrinks under the scroll, and the next pass fixes it.
+        local over = pg._scroll.overflow()
+        local off = pg._scrollOff or 0
+        if off > over then off = over elseif off < 0 then off = 0 end
+        pg._scrollOff = off
+        pg._startY = -4 + off
+    end
     local y = pg._startY or -4
     for _, row in ipairs(pg._rows) do
         if row._sync then row._sync() end
@@ -888,18 +1391,31 @@ function AT.LayoutPage(pg)
         else row:Hide() end
     end
     local pairTopY, pairBottomY
-    for _, sec in ipairs(pg._sections) do
+    local secs = pg._sections
+    local i = 1
+    while i <= #secs do
+        local sec = secs[i]
+        i = i + 1
         local side = sec.side
-        if sec.visibleFn and not sec.visibleFn() then
+        if sec.card then
+            -- this card and the ones right after it, in lines
+            local run = { sec }
+            while i <= #secs and secs[i].card do
+                run[#run + 1] = secs[i]
+                i = i + 1
+            end
+            y = AT.LayoutCards(pg, run, y)
+            pairTopY, pairBottomY = nil, nil
+        elseif sec.visibleFn and not sec.visibleFn() then
             if sec.hit then sec.hit:Hide() end
             if sec.title then sec.title:Hide() end
+            if sec.hr then sec.hr:Hide() end
             sec.box:Hide()
             if side == "L" then pairTopY, pairBottomY = y, y
             elseif side == "R" then pairTopY, pairBottomY = nil, nil end
         else
-            -- a section whose rows are ALL hidden paints nothing: no title,
-            -- no empty box sliver, no gap (ArcSkin's anyVisible rule - the
-            -- "random empty boxes" class of bug)
+            -- A section with every row hidden paints nothing: no title, no
+            -- empty box, no gap.
             local anyVis = false
             for _, r in ipairs(sec.rows) do
                 if (not r._visibleFn) or r._visibleFn() then anyVis = true break end
@@ -907,6 +1423,7 @@ function AT.LayoutPage(pg)
             if not anyVis then
                 if sec.hit then sec.hit:Hide() end
                 if sec.title then sec.title:Hide() end
+                if sec.hr then sec.hr:Hide() end
                 sec.box:Hide()
                 if side == "L" then pairTopY, pairBottomY = y, y
                 elseif side == "R" then pairTopY, pairBottomY = nil, nil end
@@ -925,67 +1442,25 @@ function AT.LayoutPage(pg)
             end
             if sec.hit then
                 span(sec.hit, topY); sec.hit:Show(); hdrH = LAY.hdr
-                sec.arrow:SetAtlas(sec.collapsed and "Options_ListExpand_Right"
-                                                  or "Options_ListExpand_Right_Expanded")
-                sec.arrow:SetVertexColor(COL.arc[1], COL.arc[2], COL.arc[3], 1)
+                -- A hidden section hides its title too; show it again with
+                -- the bar.
+                if sec.title then sec.title:Show() end
+                sec.arrow:SetDown(not sec.collapsed)
                 sec.rule:SetShown(sec.collapsed)
             elseif sec.title then
                 sec.title:ClearAllPoints()
                 if side == "R" then sec.title:SetPoint("TOPLEFT", pg, "TOP", 12, topY - 2)
                 else sec.title:SetPoint("TOPLEFT", 12, topY - 2) end
-                sec.title:Show(); hdrH = 13
+                sec.title:Show(); hdrH = LAY.hdr
+                if sec.hr then
+                    span(sec.hr, topY - hdrH + 5)   -- same edges as the box
+                    sec.hr:SetHeight(AT.Hairline(pg))
+                    sec.hr:Show()
+                end
             end
             local boxTop = topY - hdrH
             span(sec.box, boxTop)
-
-            -- CONTROL COLUMN, measured. Use the UNBOUNDED width: GetStringWidth
-            -- reports the already-truncated width, so a truncated label would feed
-            -- a smaller column back in on the next pass and ratchet down.
-            local col
-            for _, r in ipairs(sec.rows) do
-                if r._colLabel and ((not r._visibleFn) or r._visibleFn()) then
-                    local fs = r._colLabel
-                    local w = (fs.GetUnboundedStringWidth and fs:GetUnboundedStringWidth())
-                           or fs:GetStringWidth() or 0
-                    w = 10 + w + 16
-                    if not col or w > col then col = w end
-                end
-            end
-            local by = -2
-            for _, row in ipairs(sec.rows) do
-                if row._sync then row._sync() end
-                if (not row._visibleFn) or row._visibleFn() then
-                    row:ClearAllPoints()
-                    row:SetPoint("TOPLEFT", sec.box, "TOPLEFT", 6, by)
-                    row:SetPoint("TOPRIGHT", sec.box, "TOPRIGHT", -6, by)
-                    row:Show(); by = by - row._h
-                else row:Hide() end
-            end
-            if col then
-                -- an unresolved box (first pass, width still 0) must not
-                -- clamp the column to nothing - the "label vanished, lone
-                -- checkbox at the left edge" bug. Skip the cap until real.
-                local bw = sec.box:GetWidth() or 0
-                if bw > 60 then
-                    local cap = bw - 34
-                    if col > cap then col = math.max(12, cap) end
-                end
-                for _, r in ipairs(sec.rows) do
-                    if r._colCtrl then
-                        r._colCtrl:ClearAllPoints()
-                        r._colCtrl:SetPoint("LEFT", r, "LEFT", col, 0)
-                        -- _colFill = true: fill to the ROW's right edge
-                        -- (inputs); a frame: stop at that frame (sliders)
-                        if r._colFill == true then
-                            r._colCtrl:SetPoint("RIGHT", r, "RIGHT", -12, 0)
-                        elseif r._colFill then
-                            r._colCtrl:SetPoint("RIGHT", r._colFill, "LEFT", -8, 0)
-                        end
-                        if r._colLabel then r._colLabel:SetPoint("RIGHT", r, "LEFT", col - 6, 0) end
-                    end
-                end
-            end
-            local fullH = math.max(10, -by + 3)
+            local fullH = LayRows(pg, sec, side)
             local f = sec.f or 1
             local shownH = (f >= 1) and fullH or math.max(2, math.floor(fullH * f + 0.5))
             sec.box:SetShown(not (sec.collapsed and f <= 0))
@@ -997,13 +1472,145 @@ function AT.LayoutPage(pg)
             end
         end
     end
-    pg._contentH = -y + 8
+    -- _contentH is the full laid-out height, so add the scroll offset back.
+    pg._contentH = -y + 8 + (pg._scrollOff or 0)
+    if pg._scroll then
+        -- The clamp above had the last pass's height. Content that just got
+        -- shorter (a bigger window flows more cards to a line) would leave the
+        -- page scrolled past its end with no bar, so lay it out once more.
+        if (pg._scrollOff or 0) > pg._scroll.overflow() and not pg._reclamping then
+            pg._reclamping = true
+            AT.LayoutPage(pg)
+            pg._reclamping = nil
+            return
+        end
+        pg._scroll.paint()
+    end
+
+    -- Something was laid out against an unresolved width, so run once more
+    -- on the next frame. One re-pass is queued at a time, three in a row at
+    -- most, so a page that can never resolve (hidden, zero-width parent)
+    -- doesn't spin. The count resets after a pass that resolves.
+    if pg._sizeUnresolved then
+        if not pg._relayoutQueued and (pg._relayoutTries or 0) < 3 then
+            pg._relayoutQueued = true
+            pg._relayoutTries = (pg._relayoutTries or 0) + 1
+            C_Timer.After(0, function()
+                pg._relayoutQueued = nil
+                pg._sizeUnresolved = nil
+                if pg:IsShown() then AT.LayoutPage(pg) end
+            end)
+        end
+    else
+        pg._relayoutTries = nil
+    end
 end
 
---[[ ROW BUILDERS ============================================================]]
+-- Cards
 
--- Checkbox sits NEXT TO its label (LayoutPage then column-aligns it), whole row
--- clickable, description as a hover TOOLTIP and never an inline row.
+-- A card: a boxed section headed by a switch, a title and a note at the right
+-- (what it does, or when it fires). Off, its rows keep their places, dimmed
+-- and closed to the mouse; on, its border turns deep teal. Cards in a row flow
+-- in lines (AT.LayoutCards); add its rows after it, as for any section.
+-- spec = { title, note (words, or a function giving them), isOn(), setOn(v),
+--   visibleFn, tip = { title, body } for the switch, offTip (the dimmed rows') }
+AT.CARD_DIM = 0.4
+AT.CardMethods = AT.CardMethods or {}
+AT.CardMethods.__index = AT.CardMethods
+
+function AT.Card(pg, spec)
+    local box = AT.Section(pg, nil, { visibleFn = spec.visibleFn })
+    local sec = pg._curSection
+    Skin(box, COL.box, COL.line)
+    local c = setmetatable({ pg = pg, sec = sec, box = box, spec = spec }, AT.CardMethods)
+    sec.card = c
+    local head = AT.AddRow(pg, LAY.cardHead, spec.visibleFn)
+    c.head = head
+    local cb = AT.MakeCheckbox(head)
+    cb:SetPoint("LEFT", 8, 0)
+    local title = head:CreateFontString(nil, "OVERLAY")
+    title:SetFont(STANDARD_TEXT_FONT, 14, "")
+    title:SetPoint("LEFT", cb, "RIGHT", 8, 0)
+    title:SetJustifyH("LEFT")
+    title:SetWordWrap(false)
+    title:SetTextColor(COL.ink[1], COL.ink[2], COL.ink[3])
+    title:SetText(spec.title or "")
+    local note = head:CreateFontString(nil, "OVERLAY")
+    note:SetFont(STANDARD_TEXT_FONT, 11, "")
+    note:SetPoint("RIGHT", -8, 0)
+    note:SetJustifyH("RIGHT")
+    note:SetWordWrap(false)
+    note:SetTextColor(COL.faint[1], COL.faint[2], COL.faint[3])
+    c.check, c.title, c.note = cb, title, note
+    local function flip()
+        AT.CloseDropdown()
+        local v = not c:On()
+        if spec.setOn then spec.setOn(v) end
+        PlaySound(v and SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_ON or SOUNDKIT.IG_MAINMENU_OPTION_CHECKBOX_OFF, "Master")
+        AT.LayoutPage(pg)
+    end
+    cb:SetScript("OnClick", flip)
+    -- the whole header clicks, as a toggle row does
+    head:EnableMouse(true)
+    head:SetScript("OnMouseUp", flip)
+    head:HookScript("OnEnter", function() cb:SetHover(true) end)
+    head:HookScript("OnLeave", function() cb:SetHover(false) end)
+    cb:HookScript("OnEnter", function() cb:SetHover(true) end)
+    cb:HookScript("OnLeave", function() cb:SetHover(false) end)
+    if spec.tip then
+        AT.Tooltip(head, spec.tip[1], spec.tip[2])
+        AT.Tooltip(cb, spec.tip[1], spec.tip[2])
+    end
+    -- over the rows while the card is off, so no click reaches them
+    local block = CreateFrame("Frame", nil, box)
+    block:SetPoint("TOPLEFT", box, "TOPLEFT", 0, -(2 + LAY.cardHead))
+    block:SetPoint("BOTTOMRIGHT", box, "BOTTOMRIGHT", 0, 0)
+    block:EnableMouse(true)
+    block:Hide()
+    AT.Tooltip(block, spec.title or "", spec.offTip or "Off. Tick the box at the top of the card to change these.")
+    c.block = block
+    head._sync = function() c:Sync() end
+    return c
+end
+
+function AT.CardMethods:On()
+    local f = self.spec.isOn
+    return f ~= nil and f() == true
+end
+
+function AT.CardMethods:NoteText()
+    local n = self.spec.note
+    if type(n) == "function" then n = n() end
+    return type(n) == "string" and n or ""
+end
+
+-- The rows under the header.
+function AT.CardMethods:Rows()
+    local out = {}
+    for _, r in ipairs(self.sec.rows) do
+        if r ~= self.head then out[#out + 1] = r end
+    end
+    return out
+end
+
+-- Runs as the header row's _sync, ahead of the card's rows.
+function AT.CardMethods:Sync()
+    local on = self:On()
+    self.check:SetOn(on)
+    local b = on and COL.arcDeep or COL.line
+    self.box:SetBackdropBorderColor(b[1], b[2], b[3], 1)
+    self.note:SetText(self:NoteText())
+    for _, r in ipairs(self.sec.rows) do
+        if r ~= self.head then r:SetAlpha(on and 1 or AT.CARD_DIM) end
+    end
+    self.block:SetFrameLevel(self.box:GetFrameLevel() + 20)
+    self.block:SetShown(not on)
+end
+
+-- Row builders
+
+-- The checkbox sits next to its label until LayoutPage aligns it to the
+-- column. The whole row clicks; desc becomes a hover tooltip.
 function AT.RowToggle(pg, label, get, set, visibleFn, desc)
     local row = AT.AddRow(pg, LAY.rowH, visibleFn)
     local lbl = AT.RowLabel(row, label)
@@ -1021,8 +1628,8 @@ function AT.RowToggle(pg, label, get, set, visibleFn, desc)
     row:EnableMouse(true); row:SetScript("OnMouseUp", flip)
     row:HookScript("OnEnter", function() cb:SetHover(true) end)
     row:HookScript("OnLeave", function() cb:SetHover(false) end)
-    -- the checkbox is a child Button that EATS mouse events: hover glow and
-    -- tooltip must be hooked on it too, or the toggle itself is a dead zone
+    -- The checkbox is a child Button that takes the mouse, so hover and the
+    -- tooltip are hooked on it too.
     cb:HookScript("OnEnter", function() cb:SetHover(true) end)
     cb:HookScript("OnLeave", function() cb:SetHover(false) end)
     if desc then AT.Tooltip(row, label, desc); AT.Tooltip(cb, label, desc) end
@@ -1031,16 +1638,15 @@ function AT.RowToggle(pg, label, get, set, visibleFn, desc)
     return row
 end
 
--- desc and hint may each be a string OR a function (live text). hint draws dim
--- placeholder text INSIDE the box while empty: use it to show what is in effect
--- without PRE-FILLING, which would turn "I left it alone" into a saved value.
--- live = true commits on every USER keystroke/paste (not just focus lost), for
--- fields that feed a derived row (e.g. a link the next row transforms).
+-- desc and hint may be strings or functions. hint is dim placeholder text
+-- shown while the box is empty: it shows what is in effect without
+-- pre-filling, which would save a value the user never set. live = true
+-- commits on every user keystroke or paste, not only on focus lost.
 function AT.RowInput(pg, label, get, set, visibleFn, desc, hint, live)
     local row = AT.AddRow(pg, LAY.rowH, visibleFn)
     local lbl = AT.RowLabel(row, label)
-    -- inputs sit ON the shared control column (the locked template forbids
-    -- far-edge pinning: the field drifts away from the word it belongs to)
+    -- A fixed 160 wide on the control column, not pinned to the row's far
+    -- edge where the field drifts away from its label.
     local box = CreateFrame("EditBox", nil, row, "BackdropTemplate")
     box:SetSize(160, 18); box:SetPoint("LEFT", row._ctrlX, 0); Skin(box, COL.well)
     box:SetFont(STANDARD_TEXT_FONT, 11, ""); box:SetTextInsets(6, 6, 0, 0)
@@ -1064,17 +1670,13 @@ function AT.RowInput(pg, label, get, set, visibleFn, desc, hint, live)
         syncHint()
         if live and userInput then set(self:GetText() or "") end
     end)
-    -- the tooltip must be hooked on the BOX too: it is a child that eats mouse
-    -- events, so a row-only hook shows nothing when you hover the field
+    -- The box takes the mouse too, so the tooltip is hooked on it as well.
     if desc then AT.Tooltip(row, label, desc); AT.Tooltip(box, label, desc) end
     local function commit() set(box:GetText() or ""); box:SetText(get() or ""); syncHint() end
     box:SetScript("OnEnterPressed", function() box:ClearFocus() end)
     box:SetScript("OnEscapePressed", function() box:SetText(get() or ""); box:ClearFocus() end)
     box:SetScript("OnEditFocusGained", function() box:SetBackdropBorderColor(COL.arcDeep[1], COL.arcDeep[2], COL.arcDeep[3], 1) end)
     box:SetScript("OnEditFocusLost", function() commit(); box:SetBackdropBorderColor(COL.line[1], COL.line[2], COL.line[3], 1) end)
-    -- inputs sit on the measured control column like every other control,
-    -- at the FIXED ArcSkin field width - never filled to the row edge
-    -- (Arc: a full-width box is "too much"; the template agrees at 160)
     row._colLabel, row._colCtrl = lbl, box
     row._sync = function()
         if not box:HasFocus() then box:SetText(get() or "") end
@@ -1093,54 +1695,92 @@ function AT.RowDropdown(pg, owner, label, get, set, itemsFn, visibleFn, onSelect
     return row
 end
 
-function AT.RowColor(pg, label, get, set, visibleFn)
+-- opts.alpha: the picker shows its opacity slider, the value is
+-- { r, g, b, a } (one without an a reads as opts.alphaDefault, else 1) and
+-- the swatch shows the opacity. Without it the value is { r, g, b }.
+function AT.RowColor(pg, label, get, set, visibleFn, opts)
     local row = AT.AddRow(pg, LAY.rowH, visibleFn)
     local lbl = AT.RowLabel(row, label)
     local sw = AT.MakeSwatch(row)
     sw:SetPoint("LEFT", row._ctrlX, 0)
-    local function refresh() sw:SetColor(get()) end
+    local alpha = opts ~= nil and opts.alpha == true
+    local function A(c) return c[4] or (opts and opts.alphaDefault) or 1 end
+    local function refresh()
+        local c = get()
+        sw:SetColor(c, alpha and A(c) or nil)
+    end
     refresh()
     sw:SetScript("OnClick", function()
         AT.CloseDropdown()
+        if not ColorPickerFrame.SetupColorPickerAndShow then return end
         local c = get()
-        if ColorPickerFrame.SetupColorPickerAndShow then
-            ColorPickerFrame:SetupColorPickerAndShow({
-                r = c[1], g = c[2], b = c[3], hasOpacity = false,
-                swatchFunc = function()
-                    local r, g, b = ColorPickerFrame:GetColorRGB()
-                    set({ r, g, b }); refresh()
-                end,
-                cancelFunc = function() set({ c[1], c[2], c[3] }); refresh() end,
-            })
+        local was = { c[1], c[2], c[3], c[4] }
+        -- The setup's own colour and opacity writes are not picks, and one
+        -- change can arrive through both callbacks.
+        local ready, last = false, nil
+        local function pick()
+            if not ready then return end
+            local r, g, b = ColorPickerFrame:GetColorRGB()
+            local v = { r, g, b }
+            if alpha then v[4] = ColorPickerFrame:GetColorAlpha() or A(was) end
+            if last and last[1] == v[1] and last[2] == v[2] and last[3] == v[3] and last[4] == v[4] then
+                return
+            end
+            last = v
+            set(v); refresh()
         end
+        ColorPickerFrame:SetupColorPickerAndShow({
+            r = c[1], g = c[2], b = c[3], hasOpacity = alpha, opacity = alpha and A(c) or nil,
+            swatchFunc = pick, opacityFunc = alpha and pick or nil,
+            cancelFunc = function()
+                set({ was[1], was[2], was[3], alpha and was[4] or nil }); refresh()
+            end,
+        })
+        ready = true
     end)
     row._colLabel, row._colCtrl = lbl, sw
     row._sync = refresh
     return row
 end
 
--- Slider FILLS the space between the column and the stepper, so it grows with
--- the box and never leaves dead air or clips in a narrow one.
+-- A fixed, Blizzard-length slider with a [-][value][+] stepper after it.
+-- minV and maxV may be functions, re-read on every sync, so the range can
+-- follow the record.
 function AT.RowSlider(pg, label, get, set, minV, maxV, step, isPct, visibleFn)
     local row = AT.AddRow(pg, LAY.rowH, visibleFn)
     local lbl = AT.RowLabel(row, label)
     local s = CreateFrame("Slider", nil, row, "BackdropTemplate")
     local box = CreateFrame("EditBox", nil, row, "BackdropTemplate")
     local settingUp = true
+    -- isPct: true shows a 0-1 value as a percent; a format string ("%.2f")
+    -- shows the raw value with it and takes typed values as they are.
+    local fmtStr = type(isPct) == "string" and isPct or nil
+    if fmtStr then isPct = false end
     local function fmt(v)
         v = tonumber(v) or 0
-        if isPct then return ("%.0f"):format(v * 100)
+        if fmtStr then return fmtStr:format(v)
+        elseif isPct then return ("%.0f"):format(v * 100)
         elseif step < 1 then return ("%.1f"):format(v)
         else return ("%d"):format(math.floor(v + 0.5)) end
     end
+    local function bounds()
+        local lo = (type(minV) == "function") and minV() or minV
+        local hi = (type(maxV) == "function") and maxV() or maxV
+        lo, hi = tonumber(lo) or 0, tonumber(hi) or 0
+        if hi < lo then hi = lo end
+        return lo, hi
+    end
     local function clamp(v)
-        if v < minV then v = minV elseif v > maxV then v = maxV end
+        local lo, hi = bounds()
+        if v < lo then v = lo elseif v > hi then v = hi end
         if step >= 1 then v = math.floor(v + 0.5) end
         return v
     end
     local function refresh()
         settingUp = true
-        s:SetValue(math.max(minV, math.min(maxV, get() or 0)))
+        local lo, hi = bounds()
+        s:SetMinMaxValues(lo, hi)
+        s:SetValue(math.max(lo, math.min(hi, get() or 0)))
         if not box:HasFocus() then box:SetText(fmt(get() or 0)) end
         settingUp = false
     end
@@ -1151,7 +1791,7 @@ function AT.RowSlider(pg, label, get, set, minV, maxV, step, isPct, visibleFn)
         local g = b:CreateFontString(nil, "OVERLAY")
         g:SetFont(STANDARD_TEXT_FONT, 11, ""); g:SetPoint("CENTER")
         g:SetTextColor(COL.arc[1], COL.arc[2], COL.arc[3]); g:SetText(glyph)
-        b:SetScript("OnClick", function() AT.CloseDropdown(); setVal((get() or minV) + delta) end)
+        b:SetScript("OnClick", function() AT.CloseDropdown(); setVal((get() or (bounds())) + delta) end)
         b:SetScript("OnEnter", function() b:SetBackdropBorderColor(COL.arcDeep[1], COL.arcDeep[2], COL.arcDeep[3], 1) end)
         b:SetScript("OnLeave", function() b:SetBackdropBorderColor(COL.line[1], COL.line[2], COL.line[3], 1) end)
         return b
@@ -1169,8 +1809,6 @@ function AT.RowSlider(pg, label, get, set, minV, maxV, step, isPct, visibleFn)
     box:SetScript("OnEnterPressed", function(self) commitTyped(self); self:ClearFocus() end)
     box:SetScript("OnEditFocusLost", commitTyped)
     box:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-    -- Blizzard-length: a FIXED slider with the stepper cluster trailing it,
-    -- never a row-filling bar (the "massive sliders" report)
     s:SetOrientation("HORIZONTAL"); s:SetHeight(10)
     s:SetWidth(LAY.sliderW)
     s:SetPoint("LEFT", row._ctrlX, 0)
@@ -1181,7 +1819,7 @@ function AT.RowSlider(pg, label, get, set, minV, maxV, step, isPct, visibleFn)
     s:SetThumbTexture(WHITE)
     local th = s:GetThumbTexture()
     th:SetSize(8, 10); th:SetVertexColor(COL.arc[1], COL.arc[2], COL.arc[3], 1)
-    s:SetMinMaxValues(minV, maxV); s:SetValueStep(step); s:SetObeyStepOnDrag(true)
+    s:SetMinMaxValues(bounds()); s:SetValueStep(step); s:SetObeyStepOnDrag(true)
     s:SetScript("OnValueChanged", function(_, v)
         if settingUp then return end
         if step >= 1 then v = math.floor(v + 0.5) end
@@ -1190,16 +1828,73 @@ function AT.RowSlider(pg, label, get, set, minV, maxV, step, isPct, visibleFn)
     end)
     refresh()
     row._colLabel, row._colCtrl = lbl, s
+    -- the stepper cluster after the slider: a card's width counts it
+    row._colTrail = 78
     row._sync = refresh
     return row
 end
 
-function AT.RowButton(pg, label, onClick, visibleFn, w)
+-- An action row: the button sits on the control column like any control.
+-- rowLabel (optional, preferred) puts text on the left so the row reads as
+-- part of its section; quiet = true for secondary or destructive actions.
+function AT.RowButton(pg, label, onClick, visibleFn, w, rowLabel, quiet)
     local row = AT.AddRow(pg, LAY.rowH, visibleFn)
-    local b = AT.MakeSmallButton(row, label, w or 150)
-    b:SetPoint("LEFT", 12, 0)
+    local b = (quiet and AT.MakeQuietButton or AT.MakeSmallButton)(row, label, w or 150)
     b:SetScript("OnClick", function() AT.CloseDropdown(); onClick() end)
+    if rowLabel then
+        local lbl = AT.RowLabel(row, rowLabel)
+        row._colLabel = lbl
+    end
+    -- LayoutPage pins _colCtrl to the column, label or not.
+    row._colCtrl = b
     row.button = b
+    return row
+end
+
+-- Several related buttons on one line, aligned to one edge.
+-- list = { { label = s, onClick = fn, quiet = bool, visibleFn = fn, w = n }, ... }
+-- align = "right" (default) or "left"
+function AT.RowActions(pg, list, align, visibleFn)
+    local row = AT.AddRow(pg, LAY.rowH + 4, visibleFn)
+    local made = {}
+    for i, spec in ipairs(list) do
+        local b = (spec.quiet and AT.MakeQuietButton or AT.MakeSmallButton)(row, spec.label, spec.w or 150)
+        b:SetScript("OnClick", function() AT.CloseDropdown() spec.onClick() end)
+        made[i] = { btn = b, vis = spec.visibleFn }
+    end
+    -- Re-packed every pass, so a button showing or hiding leaves no hole.
+    row._sync = function()
+        local shown = {}
+        for _, m in ipairs(made) do
+            if (not m.vis) or m.vis() then shown[#shown + 1] = m.btn else m.btn:Hide() end
+        end
+        local prev
+        for _, b in ipairs(shown) do
+            b:ClearAllPoints()
+            if align == "left" then
+                if prev then b:SetPoint("LEFT", prev, "RIGHT", 8, 0)
+                else b:SetPoint("LEFT", 12, 0) end
+            else
+                if prev then b:SetPoint("RIGHT", prev, "LEFT", -8, 0)
+                else b:SetPoint("RIGHT", -12, 0) end
+            end
+            b:Show()
+            prev = b
+        end
+    end
+    return row
+end
+
+-- A hairline between two parts of one section that don't need two headers.
+function AT.RowDivider(pg, visibleFn)
+    local row = AT.AddRow(pg, 9, visibleFn)
+    local line = row:CreateTexture(nil, "ARTWORK")
+    line:SetTexture(WHITE)
+    line:SetVertexColor(COL.line2[1], COL.line2[2], COL.line2[3], 1)
+    line:SetPoint("LEFT", 12, 0)
+    line:SetPoint("RIGHT", -12, 0)
+    line:SetHeight(1)
+    row._sync = function() line:SetHeight(AT.Hairline(row)) end
     return row
 end
 
@@ -1211,14 +1906,13 @@ function AT.RowDesc(pg, text, h, visibleFn)
     fs:SetJustifyH("LEFT"); fs:SetJustifyV("TOP")
     fs:SetWordWrap(true)
     fs:SetTextColor(COL.dim[1], COL.dim[2], COL.dim[3]); fs:SetText(text)
-    -- AUTO-HEIGHT: long descriptions wrap, and the row grows to hold every
-    -- line (the passed h is a MINIMUM) - text must never bleed into the
-    -- next row. Width comes from the page: the row itself is unsized on
-    -- the first pass.
+    -- The text wraps and the row grows to hold it (h is a minimum). The width
+    -- comes from the page: the row itself is unsized on the first pass.
     row._minH = h or LAY.descH
     row._sync = function()
         local w = pg:GetWidth() or 0
-        if w < 60 then return end
+        -- No width yet: flag the page so LayoutPage runs again once it exists.
+        if w < 60 then pg._sizeUnresolved = true return end
         fs:SetWidth(w - 36)
         local want = math.max(row._minH, math.floor((fs:GetStringHeight() or 12) + 8))
         if row._h ~= want then row._h = want row:SetHeight(want) end
@@ -1226,7 +1920,7 @@ function AT.RowDesc(pg, text, h, visibleFn)
     return row
 end
 
---[[ DISCORD FOOTER ==========================================================]]
+-- Discord footer
 
 -- Addons cannot open URLs, so the button shows a copy popup with the invite
 -- selected for Ctrl+C. Reserve ~34px at the window bottom for the footer band.
@@ -1280,7 +1974,7 @@ function AT.AddDiscordFooter(p, globalName)
     return b
 end
 
--- mock-addon export (replaces the canonical file's trailing return, which a
--- toc-loaded file discards): hang AT on the private namespace instead
+-- A toc-loaded file's return value is discarded, so AT goes on the addon
+-- namespace.
 local _ADDON, NS = ...
 NS.AT = AT

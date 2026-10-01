@@ -37,15 +37,18 @@ local TYPE_SPELL = {
 }
 NS.TYPE_SPELL = TYPE_SPELL
 
--- enUS names: the fallback when a tracking entry carries no spellID
+-- enUS names: the fallback when a tracking entry carries no spellID. Every
+-- hunter tracking (the wheel offers Track Hidden too, no type needs it)
 local ENUS = {
     [1494] = "Track Beasts",      [19879] = "Track Dragonkin",
     [19878] = "Track Demons",     [19880] = "Track Elementals",
     [19882] = "Track Giants",     [19884] = "Track Undead",
-    [19883] = "Track Humanoids",
+    [19883] = "Track Humanoids",  [19885] = "Track Hidden",
 }
 
 local BIND = "ARCTRACK_SWITCH"
+local WHEEL_BIND = "ARCTRACK_WHEEL"
+NS.SWITCH_BIND, NS.WHEEL_BIND = BIND, WHEEL_BIND
 local PENDING_TIMEOUT = 2.5
 
 local DEFAULTS = {
@@ -57,6 +60,13 @@ local DEFAULTS = {
     layout      = "row",        -- compare style: "row" | "stack"
     background  = false,
     when        = "hostile",    -- "hostile" | "combat" | "always"
+    dungeonReadout = true,      -- secret instances: show the type + what you track
+    dungeonTracking = true,     -- ...with the "Current tracking" line under it
+    dungeonLabel = "Target:",   -- your words before the type; emptied = the type alone
+    dungeonTrackLabel = "Current tracking:",   -- ...and before the tracking name
+    dungeonTrackIcon  = "before",   -- tracking icon: "before" | "after" the name | "none"
+    dungeonTrackPlace = "under",    -- the tracking line: "under" | "above" the type
+    dungeonColor = { 0.700, 0.780, 0.880 },   -- its own color (theme COL.dim)
     colorMatch  = true,
     matchColor  = { 0.482, 0.847, 0.561 },
     wrongColor  = { 0.949, 0.620, 0.302 },
@@ -69,6 +79,9 @@ local DEFAULTS = {
     autoSwitch  = false,
     minimapHidden = false,
     minimapAngle  = 100,
+    wheelScale  = 1.0,          -- the tracking wheel's size
+    wheelNames  = true,         -- names beside the wheel's icons
+    wheelUnlearned = false,     -- the wheel also shows tracking not learned yet, dimmed
 }
 
 local DB
@@ -87,6 +100,8 @@ local function InitDB()
     -- hide it" - and a content picker the two styles replaced
     if DB.when == "wrong" then DB.when, DB.showRight = "hostile", false end
     DB.content = nil
+    -- wheel spots saved without a spot count come from a test build: start over
+    if DB.wheelSpots and not DB.wheelCount then DB.wheelSpots = nil end
     for k, v in pairs(DEFAULTS) do
         if DB[k] == nil then DB[k] = CopyDefault(v) end
     end
@@ -122,10 +137,10 @@ local function Scan()
     wipe(trackIndex)
     wipe(spellEntries)
     local byName = {}
-    for _, sid in pairs(TYPE_SPELL) do
+    for sid, enus in pairs(ENUS) do
         local loc = C_Spell.GetSpellName and C_Spell.GetSpellName(sid)
         if loc then byName[loc] = sid end
-        byName[ENUS[sid]] = sid
+        byName[enus] = sid
     end
     for i = 1, C_Minimap.GetNumTrackingTypes() or 0 do
         local info = C_Minimap.GetTrackingInfo(i)
@@ -149,6 +164,198 @@ function NS.ActiveTracking()
             return e.spellID, info.name, info.texture
         end
     end
+end
+
+-- The wheel's spots: you choose how many (3 to 10) and the wheel is drawn
+-- with that many equal slices, spot 1 at the top, then clockwise. Keys are
+-- spell IDs (a name when the game gives none). Until you change anything
+-- (DB.wheelCount and DB.wheelSpots nil) there is one spot per learned
+-- tracking, in learn order. Your first change keeps what you see as yours:
+-- the count and every spot (key -> spot, false = off). A spot past the count
+-- waits off the wheel for a bigger one; a tracking learned later takes the
+-- first free spot; one not learned yet is off unless you gave it a spot.
+
+-- the hunter trackings in the order a hunter learns them (the editor's list)
+local WHEEL_ORDER = { 1494, 19883, 19884, 19885, 19880, 19878, 19882, 19879 }
+local MIN_SPOTS, MAX_SPOTS = 3, 10
+NS.WHEEL_MIN, NS.WHEEL_MAX = MIN_SPOTS, MAX_SPOTS
+
+local function Clamp(n) return math.max(MIN_SPOTS, math.min(MAX_SPOTS, n)) end
+
+-- every tracking the wheel knows, as { key, spell, index, name, icon,
+-- learned, active }: the eight hunter ones (learned or not, so their spots
+-- can be set ahead), then every other tracking spell you have in the game's
+-- order
+function NS.WheelTrackings()
+    if not next(spellEntries) then Scan() end
+    local out, taken = {}, {}
+    for _, sid in ipairs(WHEEL_ORDER) do
+        local idx = trackIndex[sid]
+        local info = idx and C_Minimap.GetTrackingInfo(idx)
+        if idx then taken[idx] = true end
+        out[#out + 1] = { key = sid, spell = sid, index = idx,
+            name = (info and info.name) or NS.SpellName(sid),
+            icon = (info and info.texture) or NS.SpellIcon(sid),
+            learned = info ~= nil, active = (info and info.active) and true or false }
+    end
+    for _, e in ipairs(spellEntries) do
+        local info = (not taken[e.index]) and C_Minimap.GetTrackingInfo(e.index)
+        if info then
+            out[#out + 1] = { key = e.spellID or info.name, spell = e.spellID, index = e.index,
+                name = info.name, icon = info.texture or 134400,
+                learned = true, active = info.active and true or false }
+        end
+    end
+    return out
+end
+
+-- key -> spot for every tracking on the wheel, and the wheel's spot count.
+-- all: count the ones not learned yet as learned (the wheel to come).
+local function Arrange(list, all)
+    local saved = DB.wheelSpots
+    local n = DB.wheelCount
+    if not n then
+        local k = 0
+        for _, t in ipairs(list) do
+            if t.learned or all then k = k + 1 end
+        end
+        n = Clamp(k)
+    end
+    local spotOf, used = {}, {}
+    if not saved then
+        local i = 0
+        for _, t in ipairs(list) do
+            if t.learned or all then
+                i = i + 1
+                if i <= n then spotOf[t.key] = i end
+            end
+        end
+        return spotOf, n
+    end
+    -- your spots stand (a planned one holds its spot before it is learned)
+    for _, t in ipairs(list) do
+        local s = saved[t.key]
+        if s and s <= n and not used[s] then spotOf[t.key], used[s] = s, true end
+    end
+    for _, t in ipairs(list) do
+        if (t.learned or all) and saved[t.key] == nil then
+            for s = 1, n do
+                if not used[s] then spotOf[t.key], used[s] = s, true break end
+            end
+        end
+    end
+    return spotOf, n
+end
+
+-- the first change: the count and the spots you see become yours
+local function Own(list)
+    if DB.wheelSpots and DB.wheelCount then return end
+    local spotOf, n = Arrange(list, false)
+    DB.wheelSpots = DB.wheelSpots or spotOf
+    DB.wheelCount = n
+end
+
+-- a tracking's spot (nil = off the wheel), and the spot count
+function NS.WheelSpot(key)
+    return (Arrange(NS.WheelTrackings(), false))[key]
+end
+function NS.WheelSpotCount()
+    local _, n = Arrange(NS.WheelTrackings(), false)
+    return n
+end
+
+-- what the wheel draws: spot -> tracking, and the spot count. unlearned:
+-- the ones not learned yet too, where they will go
+function NS.WheelLayout(unlearned)
+    local list, out = NS.WheelTrackings(), {}
+    local spotOf, n = Arrange(list, unlearned)
+    for _, t in ipairs(list) do
+        -- a planned spot holds its place, but shows only with the option on
+        local s = spotOf[t.key]
+        if s and (t.learned or unlearned) then out[s] = t end
+    end
+    return out, n
+end
+
+-- the options' editor: spot -> every placed tracking, learned or not
+function NS.WheelPlan()
+    local list, out = NS.WheelTrackings(), {}
+    local spotOf, n = Arrange(list, false)
+    for _, t in ipairs(list) do
+        local s = spotOf[t.key]
+        if s then out[s] = t end
+    end
+    return out, n
+end
+
+-- move a tracking to a spot (nil = off the wheel). Whatever sat there takes
+-- this one's old spot, or the first free one, so nothing leaves the wheel
+-- unasked.
+function NS.SetWheelSpot(key, spot)
+    local list = NS.WheelTrackings()
+    Own(list)
+    local cur, n = Arrange(list, false)
+    local old = cur[key]
+    if spot and spot ~= old then
+        for k, s in pairs(cur) do
+            if k ~= key and s == spot then
+                local free
+                if not old then
+                    local used = { [spot] = true }
+                    for k2, s2 in pairs(cur) do if k2 ~= key and k2 ~= k then used[s2] = true end end
+                    for s2 = 1, n do if not used[s2] then free = s2 break end end
+                end
+                DB.wheelSpots[k] = old or free or false
+            end
+        end
+    end
+    DB.wheelSpots[key] = spot or false
+end
+
+-- how many spots the wheel has (3 to 10); a spot past it waits off the wheel
+function NS.SetWheelSpotCount(n)
+    Own(NS.WheelTrackings())
+    DB.wheelCount = Clamp(math.floor(tonumber(n) or MIN_SPOTS))
+end
+
+-- back to one spot per learned tracking, in learn order
+function NS.ResetWheelSpots() DB.wheelSpots, DB.wheelCount = nil, nil end
+
+-- "Add all": the wheel grows to hold every tracking (up to 10) and each one
+-- not on it takes a free spot, in learn order; yours stay put
+function NS.WheelAddAll()
+    local list = NS.WheelTrackings()
+    Own(list)
+    DB.wheelCount = math.max(DB.wheelCount, Clamp(#list))
+    local cur, n = Arrange(list, false)
+    local used = {}
+    for _, s in pairs(cur) do used[s] = true end
+    for _, t in ipairs(list) do
+        if not cur[t.key] then
+            for s = 1, n do
+                if not used[s] then DB.wheelSpots[t.key], used[s] = s, true break end
+            end
+        end
+    end
+end
+
+-- "Clear not learned": the ones not learned yet leave the wheel with their
+-- spots, and the rest close up in order (the wheel shrinks to fit, 3 at
+-- least). Each comes back to a free spot once learned.
+function NS.WheelClearUnlearned()
+    -- untouched, the wheel holds learned ones only: nothing to clear
+    if not DB.wheelSpots then return end
+    local list = NS.WheelTrackings()
+    Own(list)
+    local cur = Arrange(list, false)
+    local kept = {}
+    for _, t in ipairs(list) do
+        if t.learned and cur[t.key] then kept[#kept + 1] = t end
+        if not t.learned then DB.wheelSpots[t.key] = nil end
+    end
+    table.sort(kept, function(a, b) return cur[a.key] < cur[b.key] end)
+    for i, t in ipairs(kept) do DB.wheelSpots[t.key] = i end
+    DB.wheelCount = Clamp(#kept)
 end
 
 -- ── Improved Tracking ───────────────────────────────────────────────────────
@@ -268,6 +475,51 @@ local function Feedback(text, kind)
     if NS.OnFeedback then NS.OnFeedback(text, kind) end
 end
 
+-- cast one tracking spell: the target's (NS.Switch) or the wheel's pick
+local function SwitchTo(spell, quiet)
+    local idx = trackIndex[spell]
+    if not idx then
+        if not quiet then Feedback(NS.SpellName(spell) .. " is not learned yet", "warn") end
+        return false
+    end
+    local info = C_Minimap.GetTrackingInfo(idx)
+    if info and info.active then
+        if not quiet then Feedback("Already tracking " .. NS.Short(info.name), "ok") end
+        return true
+    end
+    if pending == spell then return true end   -- that cast is already on its way
+    C_Minimap.SetTracking(idx, true)
+    StartPending(spell)
+    if not quiet then Feedback("Tracking " .. NS.Short(NS.SpellName(spell)), "ok") end
+    NS.Refresh()
+    return true
+end
+
+-- the wheel's pick (an NS.WheelTrackings entry): no target needed, so it
+-- works where the game hides creature types
+function NS.TrackEntry(e)
+    if not (NS.isHunter and e) then return false end
+    if not next(spellEntries) then Scan() end
+    if e.spell and trackIndex[e.spell] then return SwitchTo(e.spell, false) end
+    if e.learned == false then
+        -- the preview shows what is coming; picking it can only say so
+        Feedback((e.spell and NS.SpellName(e.spell) or e.name) .. " is not learned yet", "warn")
+        return false
+    end
+    -- a profession or racial tracking goes by its place in the game's
+    -- list, while that place still holds it
+    local info = e.index and C_Minimap.GetTrackingInfo(e.index)
+    if not info or info.name ~= e.name then return false end
+    if info.active then
+        Feedback("Already tracking " .. NS.Short(info.name), "ok")
+        return true
+    end
+    C_Minimap.SetTracking(e.index, true)
+    Feedback("Tracking " .. NS.Short(info.name), "ok")
+    NS.Refresh()
+    return true
+end
+
 -- the one switch: key, macro, display click, panel button and auto mode all
 -- land here. source "auto" stays quiet on every refusal.
 function NS.Switch(source)
@@ -291,22 +543,7 @@ function NS.Switch(source)
         if not quiet then Feedback("No tracking for " .. tostring(t.name or "this target"), "warn") end
         return false
     end
-    local idx = trackIndex[t.spell]
-    if not idx then
-        if not quiet then Feedback(NS.SpellName(t.spell) .. " is not learned yet", "warn") end
-        return false
-    end
-    local info = C_Minimap.GetTrackingInfo(idx)
-    if info and info.active then
-        if not quiet then Feedback("Already tracking " .. NS.Short(info.name), "ok") end
-        return true
-    end
-    if pending == t.spell then return true end   -- that cast is already on its way
-    C_Minimap.SetTracking(idx, true)
-    StartPending(t.spell)
-    if not quiet then Feedback("Tracking " .. NS.Short(NS.SpellName(t.spell)), "ok") end
-    NS.Refresh()
-    return true
+    return SwitchTo(t.spell, quiet)
 end
 
 function NS.Refresh()
@@ -317,39 +554,50 @@ end
 
 BINDING_HEADER_ARCTRACK = "Arc Track"
 BINDING_NAME_ARCTRACK_SWITCH = "Switch tracking to my target"
+BINDING_NAME_ARCTRACK_WHEEL = "Tracking wheel (hold, point, let go)"
 
 function ArcTrack_Switch()
     NS.Switch("key")
 end
 
-function NS.BindingKey()
-    return GetBindingKey(BIND)
+-- runOnUp: called on the press AND the release
+function ArcTrack_Wheel(keystate)
+    if NS.WheelKey then NS.WheelKey(keystate == "down") end
+end
+
+-- bind: the switch key (default) or NS.WHEEL_BIND
+function NS.BindingKey(bind)
+    return GetBindingKey(bind or BIND)
 end
 
 -- out of combat only; key nil clears. Returns ok, reason, displacedAction
-function NS.SetSwitchKey(key)
+function NS.SetSwitchKey(key, bind)
+    bind = bind or BIND
     if InCombatLockdown() then return false, "combat" end
-    local old, guard = GetBindingKey(BIND), 0
+    local old, guard = GetBindingKey(bind), 0
     while old and guard < 8 do
         SetBinding(old)
         guard = guard + 1
-        old = GetBindingKey(BIND)
+        old = GetBindingKey(bind)
     end
     local displaced
     if key then
         local prev = GetBindingAction(key)
-        if prev and prev ~= "" and prev ~= BIND then displaced = prev end
-        SetBinding(key, BIND)
+        if prev and prev ~= "" and prev ~= bind then displaced = prev end
+        SetBinding(key, bind)
     end
     SaveBindings(GetCurrentBindingSet())
     return true, nil, displaced
 end
 
--- ── the macro: /click ArcTrackButton ────────────────────────────────────────
+-- ── the macros: /click ArcTrackButton, /click ArcTrackWheelButton ───────────
 
-local MACRO_NAME = "ArcTrack"
-local MACRO_BODY = "/click ArcTrackButton"
-NS.MACRO_BODY = MACRO_BODY
+-- the wheel's button lives in ATR_Wheel.lua
+local MACROS = {
+    switch = { name = "ArcTrack",      body = "/click ArcTrackButton",      spell = 1494 },
+    wheel  = { name = "ArcTrackWheel", body = "/click ArcTrackWheelButton", spell = 19883 },
+}
+NS.MACROS = MACROS
 
 local clickBtn = CreateFrame("Button", "ArcTrackButton", UIParent)
 clickBtn:SetSize(1, 1)
@@ -360,13 +608,13 @@ clickBtn:RegisterForClicks("AnyUp", "AnyDown")
 clickBtn:SetScript("OnClick", function() NS.Switch("macro") end)
 
 -- index, or nil + "combat" | "full"
-local function EnsureMacro()
-    local icon = NS.SpellIcon(1494)
-    local idx = GetMacroIndexByName(MACRO_NAME)
+local function EnsureMacro(m)
+    local icon = NS.SpellIcon(m.spell)
+    local idx = GetMacroIndexByName(m.name)
     if idx and idx > 0 then
         local _, _, body = GetMacroInfo(idx)
-        if body ~= MACRO_BODY and not InCombatLockdown() then
-            EditMacro(idx, MACRO_NAME, icon, MACRO_BODY)
+        if body ~= m.body and not InCombatLockdown() then
+            EditMacro(idx, m.name, icon, m.body)
         end
         return idx
     end
@@ -377,14 +625,15 @@ local function EnsureMacro()
         if (numChar or 0) >= (MAX_CHARACTER_MACROS or 18) then return nil, "full" end
         perCharacter = true
     end
-    idx = CreateMacro(MACRO_NAME, icon, MACRO_BODY, perCharacter)
+    idx = CreateMacro(m.name, icon, m.body, perCharacter)
     if not idx or idx == 0 then return nil, "full" end
     return idx
 end
 
--- put the macro on the cursor, ready to drop on an action bar
-function NS.PickupMacro()
-    local idx, reason = EnsureMacro()
+-- put a macro on the cursor, ready to drop on an action bar.
+-- which: "switch" (default) | "wheel"
+function NS.PickupMacro(which)
+    local idx, reason = EnsureMacro(MACROS[which or "switch"])
     if not idx then return false, reason end
     ClearCursor()
     PickupMacro(idx)

@@ -2,4 +2,7 @@
     <Binding name="ARCTRACK_SWITCH" category="ADDONS" header="ARCTRACK">
         ArcTrack_Switch()
     </Binding>
+    <Binding name="ARCTRACK_WHEEL" category="ADDONS" runOnUp="true">
+        ArcTrack_Wheel(keystate)
+    </Binding>
 </Bindings>
