@@ -944,6 +944,15 @@ end
 
 local mmBtn
 
+-- "Between fights": leave the tracking alone, or one of your gathering ones
+local function GatherItems()
+    local out = { { value = false, text = "Leave my tracking" } }
+    for _, g in ipairs(NS.GatherTrackings()) do
+        out[#out + 1] = { value = g.key, text = g.name }
+    end
+    return out
+end
+
 local function BuildSwitchTab(pg)
     AT.Section(pg, "Switch key")
     KeyRow(pg, NS.SWITCH_BIND, "Switch key",
@@ -965,6 +974,9 @@ local function BuildSwitchTab(pg)
     g, s = Opt("autoSwitch")
     AT.RowToggle(pg, "Auto-switch out of combat", g, s, nil,
         "Switches by itself when you target a hostile mob while out of combat. Never mid-fight: on Forever every switch is a real spell cast.")
+    AT.RowDropdown(pg, panel, "Between fights", function() return DB().gatherTrack end,
+        function(v) NS.SetGatherTrack(v) end, GatherItems)
+    AT.RowDesc(pg, "With no enemy targeted out of combat, Arc Track switches to this. Not in dungeons or raids.")
     AT.RowButton(pg, "Switch now", function() NS.Switch("panel") end, nil, 120)
 
     AT.Section(pg, "Addon")

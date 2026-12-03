@@ -10,6 +10,8 @@ you are tracking. Arc Track keeps that bonus pointed at the thing in front of yo
 - One key, macro, or `/arctrack switch` to change tracking.
 - **Tracking wheel**: hold a key, point at a tracking, let go. Works in dungeons
   too, and you choose where each tracking sits on the wheel.
+- **Between fights**: Find Herbs or Find Minerals goes on by itself once a fight
+  is over and no enemy is targeted (off until you pick one).
 - Inside dungeons and raids, a readout of your target's type and the tracking
   you are on, worded and laid out your way.
 - Only alerts for tracking you have actually learned, and (by default) only once
@@ -18,7 +20,7 @@ you are tracking. Arc Track keeps that bonus pointed at the thing in front of yo
 
 ## Install
 
-Drop the `ArcTrack` folder into `World of Warcraft\_classic_beta_\Interface\AddOns`.
+Drop the `ArcTrack` folder into `World of Warcraft\_forever_\Interface\AddOns`.
 Available on [CurseForge](https://www.curseforge.com/wow/addons/arc-track).
 
 ## Commands

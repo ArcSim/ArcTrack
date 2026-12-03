@@ -1,8 +1,8 @@
 ## Interface: 16001
 ## Title: |cff3fc9f2Arc|r Track
-## Notes: Hunter tracking alert: tells you when your tracking does not match your target, one key switches it, and a tracking wheel picks any tracking by hand. /arctrack
+## Notes: Hunter tracking alert: tells you when your tracking does not match your target, one key switches it, a tracking wheel picks any tracking by hand, and Find Herbs or Find Minerals can go on between fights. /arctrack
 ## Author: Arc
-## Version: 1.4.0
+## Version: 1.4.1
 ## AllowLoadGameType: camelot
 ## IconTexture: Interface\AddOns\ArcTrack\Media\ArcTrack_Icon
 ## SavedVariables: ArcTrackDB

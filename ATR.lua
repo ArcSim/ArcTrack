@@ -77,6 +77,7 @@ local DEFAULTS = {
     clickSwitch = false,
     hostileOnly = true,
     autoSwitch  = false,
+    gatherTrack = false,        -- between fights: a gathering tracking's spell, false = leave it
     minimapHidden = false,
     minimapAngle  = 100,
     wheelScale  = 1.0,          -- the tracking wheel's size
@@ -162,6 +163,37 @@ function NS.ActiveTracking()
         local info = C_Minimap.GetTrackingInfo(e.index)
         if info and info.active then
             return e.spellID, info.name, info.texture
+        end
+    end
+end
+
+-- what "Between fights" can pick: every tracking spell you have that is not
+-- a hunter one (Find Herbs, Find Minerals, ...), as { key, name }, and your
+-- saved pick while the game does not list it
+function NS.GatherTrackings()
+    if not next(spellEntries) then Scan() end
+    local out, saved, seen = {}, DB.gatherTrack, false
+    for _, e in ipairs(spellEntries) do
+        local info = not (e.spellID and ENUS[e.spellID]) and C_Minimap.GetTrackingInfo(e.index)
+        if info then
+            local key = e.spellID or info.name
+            out[#out + 1] = { key = key, name = info.name }
+            if key == saved then seen = true end
+        end
+    end
+    if saved and not seen then
+        out[#out + 1] = { key = saved, name = type(saved) == "number" and NS.SpellName(saved) or tostring(saved) }
+    end
+    return out
+end
+
+-- a gathering tracking's place in the game's list (nil = not learned)
+local function GatherIndex(want)
+    for _, e in ipairs(spellEntries) do
+        if e.spellID == want then return e.index end
+        if not e.spellID then
+            local info = C_Minimap.GetTrackingInfo(e.index)
+            if info and info.name == want then return e.index end
         end
     end
 end
@@ -405,6 +437,9 @@ local TALENT_EVENTS = {
 -- ── switching ───────────────────────────────────────────────────────────────
 
 local pending, pendingTimer   -- the tracking spell whose cast is in flight
+-- "Between fights" fires once per change (a fight ends, the target goes,
+-- back in the world), so a tracking picked by hand after it stays put
+local gatherArmed = false
 
 local function ClearPending()
     pending = nil
@@ -482,6 +517,7 @@ local function SwitchTo(spell, quiet)
         if not quiet then Feedback(NS.SpellName(spell) .. " is not learned yet", "warn") end
         return false
     end
+    if not quiet then gatherArmed = false end
     local info = C_Minimap.GetTrackingInfo(idx)
     if info and info.active then
         if not quiet then Feedback("Already tracking " .. NS.Short(info.name), "ok") end
@@ -510,6 +546,7 @@ function NS.TrackEntry(e)
     -- list, while that place still holds it
     local info = e.index and C_Minimap.GetTrackingInfo(e.index)
     if not info or info.name ~= e.name then return false end
+    gatherArmed = false
     if info.active then
         Feedback("Already tracking " .. NS.Short(info.name), "ok")
         return true
@@ -548,6 +585,108 @@ end
 
 function NS.Refresh()
     if NS.RenderDisplay then NS.RenderDisplay() end
+end
+
+-- Out of combat, auto mode puts one tracking on: the target's (Auto-switch)
+-- or, with no enemy targeted, your gathering one (Between fights). Every
+-- switch is a real cast on the 1.5 s global cooldown, so a switch that meets
+-- the cooldown or another cast waits for it and then looks again.
+
+local AUTO_TRIES = 5
+local autoTimer, autoTries, autoGatherOnly = nil, 0, false
+
+local function CancelAuto()
+    if autoTimer then autoTimer:Cancel(); autoTimer = nil end
+end
+
+-- nil = cast now; a number = busy that many seconds (global cooldown, a
+-- cast); false = not now: a cast would end feign death or stealth
+local function Hold(spell)
+    local v = UnitIsDeadOrGhost("player")
+    if IsSecret(v) or v then return false end
+    v = UnitIsFeignDeath and UnitIsFeignDeath("player")
+    if IsSecret(v) or v then return false end
+    v = IsStealthed and IsStealthed()
+    if IsSecret(v) or v then return false end
+    local cd = C_Spell.GetSpellCooldown and C_Spell.GetSpellCooldown(spell)
+    if cd then
+        local s, d = cd.startTime, cd.duration
+        local readable = not IsSecret(s) and not IsSecret(d) and s and d
+        local active = cd.isActive
+        if active == nil then active = readable and d > 0 end
+        if active then
+            if not readable then return 0.5 end
+            return math.min(math.max(s + d - GetTime(), 0), 2) + 0.05
+        end
+    end
+    local name, _, _, _, endMS = UnitCastingInfo("player")
+    if not IsSecret(name) and name == nil then
+        name, _, _, _, endMS = UnitChannelInfo("player")
+    end
+    if IsSecret(name) or name ~= nil then
+        if IsSecret(endMS) or type(endMS) ~= "number" then return 0.5 end
+        return math.min(math.max(endMS / 1000 - GetTime(), 0), 2) + 0.05
+    end
+    return nil
+end
+
+-- the tracking auto mode wants on now: spell, its place in the game's list,
+-- and whether it is the gathering one. nil = leave your tracking alone.
+local function AutoWant(gatherOnly)
+    if not NS.isHunter or InCombatLockdown() then return nil end
+    if not next(spellEntries) then Scan() end
+    local t = ReadTarget()
+    if t.exists and not t.dead and not (DB.hostileOnly and t.hostile == false) then
+        -- a target the switch acts on decides, never the gathering tracking
+        if gatherOnly or not (DB.autoSwitch and NS.TalentGate()) then return nil end
+        if t.secret or not t.spell or not trackIndex[t.spell] then return nil end
+        return t.spell, trackIndex[t.spell], false
+    end
+    -- in instances nothing could put your own pick back after a fight
+    local inInstance = IsInInstance()
+    if not (gatherArmed and DB.gatherTrack) or inInstance then return nil end
+    local idx = GatherIndex(DB.gatherTrack)
+    if idx then return DB.gatherTrack, idx, true end
+end
+
+local function AutoRun()
+    autoTimer = nil
+    local spell, idx, gather = AutoWant(autoGatherOnly)
+    if not spell then return end
+    local info = C_Minimap.GetTrackingInfo(idx)
+    if not info then return end
+    if info.active then
+        if gather then gatherArmed = false end
+        return
+    end
+    if pending == spell then return end
+    local wait = Hold(spell)
+    if wait ~= nil then
+        if wait and autoTries < AUTO_TRIES then
+            autoTries = autoTries + 1
+            autoTimer = C_Timer.NewTimer(wait, AutoRun)
+        end
+        return
+    end
+    if gather then gatherArmed = false end
+    C_Minimap.SetTracking(idx, true)
+    StartPending(spell)
+    NS.Refresh()
+end
+
+-- a fresh look; gatherOnly: only the gathering tracking may go on
+local function AutoCheck(gatherOnly, delay)
+    CancelAuto()
+    autoTries, autoGatherOnly = 0, gatherOnly and true or false
+    if delay then autoTimer = C_Timer.NewTimer(delay, AutoRun) else AutoRun() end
+end
+
+-- the "Between fights" pick (false = leave my tracking); a new pick goes on
+-- now if nothing is targeted
+function NS.SetGatherTrack(v)
+    DB.gatherTrack = v or false
+    gatherArmed = true
+    AutoCheck(true)
 end
 
 -- ── key binding ─────────────────────────────────────────────────────────────
@@ -672,9 +811,15 @@ ev:SetScript("OnEvent", function(self, event, arg1)
             self:RegisterEvent("PLAYER_REGEN_DISABLED")
             self:RegisterEvent("PLAYER_REGEN_ENABLED")
             self:RegisterEvent("UPDATE_BINDINGS")
+            self:RegisterEvent("PLAYER_STARTED_MOVING")
             self:RegisterUnitEvent("UNIT_FACTION", "target")
         end
         if NS.OnReady then NS.OnReady() end
+    elseif event == "PLAYER_STARTED_MOVING" then
+        -- a gathering switch that had to wait (feign death, stealth, a
+        -- cast) tries again once you move; a check already coming will do
+        if gatherArmed and DB.gatherTrack and not autoTimer then AutoCheck(true) end
+        return
     elseif event == "MINIMAP_UPDATE_TRACKING" or event == "SPELLS_CHANGED"
         or event == "PLAYER_ENTERING_WORLD" then
         Scan()
@@ -683,15 +828,22 @@ ev:SetScript("OnEvent", function(self, event, arg1)
             ReadTalent()
             if NS.RefreshPanel then NS.RefreshPanel() end
         end
+        -- back in the world: a moment for the spells to settle first
+        if event == "PLAYER_ENTERING_WORLD" and DB.gatherTrack then
+            gatherArmed = true
+            AutoCheck(true, 2)
+        end
     elseif TALENT_EVENTS[event] then
         ReadTalent()
         if NS.RefreshPanel then NS.RefreshPanel() end
-    elseif event == "PLAYER_TARGET_CHANGED" then
-        -- auto mode never switches mid-fight (every switch is a real cast),
-        -- and stays off with the talent gate closed
-        if DB.autoSwitch and not InCombatLockdown() and NS.TalentGate() then
-            NS.Switch("auto")
-        end
+    elseif event == "PLAYER_TARGET_CHANGED" or event == "PLAYER_REGEN_ENABLED" then
+        -- auto mode never switches mid-fight (every switch is a real cast);
+        -- the target's switch stays off with the talent gate closed
+        if not InCombatLockdown() then gatherArmed = true end
+        AutoCheck(false)
+    elseif event == "PLAYER_REGEN_DISABLED" then
+        gatherArmed = false
+        CancelAuto()
     elseif event == "UPDATE_BINDINGS" then
         if NS.RefreshPanel then NS.RefreshPanel() end
     end

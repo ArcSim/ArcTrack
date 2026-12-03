@@ -1,5 +1,16 @@
 # Arc Track changelog
 
+## 1.4.1
+
+### New Features
+- **Herbs and ore between fights** - Under Switching > Behavior, set "Between fights" to Find Herbs, Find Minerals or another tracking you have. Once a fight is over and no enemy is targeted, Arc Track switches to it on its own. It stays off in dungeons and raids, and a tracking you pick by hand stays until your next fight or target.
+
+### Improvements
+- **Auto-switch waits its turn** - If a cast or the global cooldown is still running, Auto-switch now switches the moment it ends instead of missing the switch. It holds off while you feign death, and when a fight ends with a living enemy still targeted, it switches to that enemy's tracking.
+
+### Bug Fixes
+- **Wheel near the screen edge** - Opened close to the edge of the screen, the wheel could switch to a different tracking than the one you pointed at. It now opens centered on your cursor, like the game's ping wheel.
+
 ## 1.4.0
 
 ### New Features

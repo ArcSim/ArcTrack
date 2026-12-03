@@ -219,9 +219,9 @@ local function FillDial(d, layout, n, names)
     d.emptyText:SetShown(next(d.shown) == nil)
 end
 
--- the spot the mouse points at, counted from where the wheel opened (the
--- drawn ring is kept on screen at the edges): the slice under the pointer
--- when something sits in it; nil there or inside the dead zone (the X)
+-- the spot the mouse points at, counted from the wheel's centre: the slice
+-- under the pointer when something sits in it; nil there or inside the dead
+-- zone (the X)
 local function Pointed(dx, dy)
     local g = live.geo
     if dx * dx + dy * dy < g.dead * g.dead then return nil end
@@ -308,14 +308,13 @@ local function Open(stay)
     local half = live.geo.half
     local S = live.geo.S
 
-    -- pointing counts from the cursor; the ring is kept whole on screen
+    -- the ring centres on the cursor, on a whole pixel, and pointing counts
+    -- from that same point: near an edge part of the ring runs off screen
     local s = UIParent:GetEffectiveScale()
     local cx, cy = GetCursorPosition()
-    ox, oy = cx / s, cy / s
-    local rx = math.min(math.max(ox, half), UIParent:GetWidth() - half)
-    local ry = math.min(math.max(oy, half), UIParent:GetHeight() - half)
+    ox, oy = S(cx / s), S(cy / s)
     live.ring:ClearAllPoints()
-    live.ring:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", S(rx - half), S(ry + half))
+    live.ring:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", ox - half, oy + half)
 
     isOpen, sticky, pointed, openedAt = true, stay and true or false, nil, GetTime()
     PaintDial(live, nil)
