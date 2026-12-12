@@ -159,12 +159,18 @@ function NS.Known(spell) return trackIndex[spell] ~= nil end
 
 -- the spell tracking that is on right now: spellID, name, texture
 function NS.ActiveTracking()
+    -- Find Treasure runs alongside other trackings on Forever, so a hunter tracking must win over it
+    local fallback
     for _, e in ipairs(spellEntries) do
         local info = C_Minimap.GetTrackingInfo(e.index)
         if info and info.active then
-            return e.spellID, info.name, info.texture
+            if e.spellID and ENUS[e.spellID] then
+                return e.spellID, info.name, info.texture
+            end
+            fallback = fallback or { e.spellID, info.name, info.texture }
         end
     end
+    if fallback then return fallback[1], fallback[2], fallback[3] end
 end
 
 -- what "Between fights" can pick: every tracking spell you have that is not
